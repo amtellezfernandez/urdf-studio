@@ -1,0 +1,29 @@
+name: Publish reviewed legacy viewer runtimes
+on:
+  push:
+    branches: [maintenance/wasm-release-bootstrap-v1]
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'amtellezfernandez/urdf-studio' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 6097fd9243139b76cccdcb7ba4fc94a671df8c16
+          persist-credentials: false
+      - name: Publish exact reviewed runtime files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/viewer-runtime"
+          cp web/public/mujoco/wasm/mujoco_wasm.{js,wasm} "$RUNNER_TEMP/viewer-runtime/"
+          cp web/public/usd-viewer/bindings/emHdBindings.{js,wasm,data,worker.js} "$RUNNER_TEMP/viewer-runtime/"
+          cd "$RUNNER_TEMP/viewer-runtime"
+          sha256sum * | tee SHA256SUMS
+          gh release create viewer-runtimes-v1 --repo "$GITHUB_REPOSITORY" --target 6097fd9243139b76cccdcb7ba4fc94a671df8c16 --title "Viewer runtimes v1 (reviewed legacy binaries)" --notes "Exact runtime bytes from 6097fd9243139b76cccdcb7ba4fc94a671df8c16; legacy compiler provenance is unverified. SHA256SUMS pins all six assets." --prerelease -- *.js *.wasm *.data SHA256SUMS
