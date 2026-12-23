@@ -50,5 +50,12 @@ backend/tests/
 **/*.test.mjs
 **/*.test.cjs
 
-# Generated MaterialX npm assets (copied during install/build)
+# Generated viewer npm assets (copied during install/build)
 /web/public/usd-viewer/vendor/materialx/npm/
+/web/public/mujoco/modules/three/
+/web/public/usd-viewer/vendor/three/
+/web/public/usd-viewer/vendor/fflate/
+/web/public/mujoco/modules/three.tmp-*/
+/web/public/usd-viewer/vendor/three.tmp-*/
+/web/public/usd-viewer/vendor/fflate.tmp-*/
+/web/public/usd-viewer/vendor/materialx/npm.tmp-*/

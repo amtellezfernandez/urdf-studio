@@ -9,7 +9,6 @@ import { expect } from "playwright/test";
 import { Matrix4 } from "three";
 
 const fixture = new URL("./fixtures/n-220-27-posed.usdz.gz", import.meta.url);
-const tolerance = 1e-4;
 
 // Runs in the viewer frame. Each link has one visible instance in this fixture.
 // Instance matrices alone omit the transform applied by the pose controls.
@@ -49,6 +48,7 @@ async function openPackage(browser, directory) {
 }
 
 test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ export", async t => {
+  const tolerance = 1e-4;
   const root = await mkdtemp(join(tmpdir(), "studio-n220-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const first = join(root, "first");
