@@ -36,3 +36,10 @@ and packages the source layers. [Original N220-27 dataset at the fixture revisio
 The **N-220-27 USDZ regression** GitHub Actions workflow runs this test on
 pull requests and pushes to `urdf-studio-main` or `main` that touch the viewer, export code, or
 test inputs. It also supports manual runs.
+
+## Pose-layer selection regression
+
+With Studio running, use `npm run test:usd:layer-order`. The test opens a base
+USD and two successive pose layers in all six input orders. Each case uses a
+fresh browser context and checks the rendered elbow position. It accepts the
+same `STUDIO_URL` and `CHROME_PATH` overrides as the N-220-27 regression.

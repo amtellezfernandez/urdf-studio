@@ -16,6 +16,7 @@
     "pretest": "node --test tools/scripts/viewer-assets.test.mjs tools/scripts/viewer-runtime-assets.test.mjs tools/scripts/package-surface-check.test.mjs tools/scripts/topLevelScalarConstantAudit.test.mjs",
     "test": "vitest run --config config/vite.config.ts",
     "test:usd:n220": "node --test tools/usd-viewer/test-n220-usdz.mjs",
+    "test:usd:layer-order": "node --test tools/usd-viewer/test-pose-layer-order.mjs",
     "typecheck": "tsc -b --pretty false config/tsconfig.json",
     "dead-code": "node tools/scripts/dead-code-check.js",
     "dead-code:report": "node tools/scripts/dead-code-check.js --report --no-fail",

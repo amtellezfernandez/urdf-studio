@@ -1,0 +1,27 @@
+#usda 1.0
+(
+ defaultPrim = "Robot"
+ upAxis = "Z"
+)
+def Xform "Robot" {
+ def Cube "Base" { }
+ def Cube "Arm" { }
+ def Cube "Elbow" {
+  double3 xformOp:translate = (2,0,0)
+  uniform token[] xformOpOrder = ["xformOp:translate"]
+ }
+ def PhysicsRevoluteJoint "bend" {
+  rel physics:body0 = </Robot/Arm>
+  rel physics:body1 = </Robot/Elbow>
+  float physics:lowerLimit = -180
+  float physics:upperLimit = 180
+  uniform token physics:axis = "Z"
+ }
+ def PhysicsRevoluteJoint "shoulder" {
+  rel physics:body0 = </Robot/Base>
+  rel physics:body1 = </Robot/Arm>
+  float physics:lowerLimit = -180
+  float physics:upperLimit = 180
+  uniform token physics:axis = "Z"
+ }
+}
