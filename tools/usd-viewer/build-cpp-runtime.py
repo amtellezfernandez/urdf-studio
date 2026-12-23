@@ -101,6 +101,8 @@ def compile_mujoco():
     # link and are not part of this build's outputs.
     replace(source / "CMakeLists.txt", "if(NOT (APPLE AND MUJOCO_BUILD_MACOS_FRAMEWORKS))", "if(NOT EMSCRIPTEN AND NOT (APPLE AND MUJOCO_BUILD_MACOS_FRAMEWORKS))")
     replace(source / "plugin/elasticity/CMakeLists.txt", "add_library(elasticity SHARED)", "add_library(elasticity STATIC)")
+    # Emscripten musl implements the POSIX reentrant localtime function.
+    replace(source / "src/engine/engine_util_errmem.c", "#if defined(_POSIX_C_SOURCE) || defined(__APPLE__) || defined(__STDC_VERSION_TIME_H__)", "#if defined(_POSIX_C_SOURCE) || defined(__APPLE__) || defined(__STDC_VERSION_TIME_H__) || defined(__EMSCRIPTEN__)")
     # Upstream source predates the pinned compiler; retain warnings but avoid
     # promoting newly introduced Clang warnings to hard errors.
     replace(source / "cmake/MujocoOptions.cmake", "set(EXTRA_COMPILE_OPTIONS -Wall -Werror)", "set(EXTRA_COMPILE_OPTIONS -Wall)")
