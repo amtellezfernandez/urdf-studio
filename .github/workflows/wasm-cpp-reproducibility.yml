@@ -1,0 +1,124 @@
+name: WASM C++ reproducibility
+on:
+  pull_request:
+    paths:
+      - "tools/usd-viewer/**"
+      - ".github/workflows/wasm-cpp-reproducibility.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wasm-cpp-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [openusd, mujoco]
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile from pinned C++ sources
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          image=$(python3 -c 'import json; print(json.load(open("tools/usd-viewer/wasm-build-lock.json"))["toolchain"]["image"])')
+          [[ "$image" =~ ^emscripten/emsdk@sha256:[0-9a-f]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/wasm-output"
+          docker pull --platform linux/amd64 "$image"
+          docker run --rm --platform linux/amd64 \
+            --mount "type=bind,src=$PWD/tools/usd-viewer,dst=/recipe,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/wasm-output,dst=/output" \
+            "$image" python3 /recipe/build-cpp-runtime.py "$ENGINE"
+          (cd "$RUNNER_TEMP/wasm-output"; sha256sum --strict -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.engine }}-${{ matrix.replica }}
+          path: ${{ runner.temp }}/wasm-output/
+          if-no-files-found: error
+          retention-days: 7
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: candidates
+      - name: Verify both independent builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          for engine in openusd mujoco; do
+            for replica in a b; do
+              (cd "candidates/$engine-$replica"; sha256sum --strict -c SHA256SUMS)
+            done
+            diff -r "candidates/$engine-a" "candidates/$engine-b"
+            cat "candidates/$engine-a/SHA256SUMS"
+          done
+  browser:
+    needs: compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      URDF_API_PORT: "18000"
+      URDF_WEB_PORT: "15173"
+      STUDIO_URL: http://127.0.0.1:15173
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20.19.6
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: openusd-a
+          path: candidates/openusd
+      - uses: actions/download-artifact@v4
+        with:
+          name: mujoco-a
+          path: candidates/mujoco
+      - name: Install checked candidates only in this test workspace
+        run: |
+          (cd candidates/openusd; sha256sum --strict -c SHA256SUMS)
+          (cd candidates/mujoco; sha256sum --strict -c SHA256SUMS)
+          for name in emHdBindings.js emHdBindings.wasm emHdBindings.worker.js emHdBindings.data; do
+            cp "candidates/openusd/$name" "web/public/usd-viewer/bindings/$name"
+          done
+          for name in mujoco_wasm.js mujoco_wasm.wasm; do
+            cp "candidates/mujoco/$name" "web/public/mujoco/wasm/$name"
+          done
+      - name: Install backend
+        run: |
+          node --input-type=module -e '
+            import { BACKEND_PYTHON_CORE_SETUP } from "./tools/scripts/setupParams/backendPythonCore.js";
+            console.log(BACKEND_PYTHON_CORE_SETUP.dependencies.join("\n"));
+          ' | python -m pip install -r /dev/stdin
+      - run: npx playwright install --with-deps chromium
+      - name: Run both browser regressions against candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m backend.server > "$RUNNER_TEMP/cpp-api.log" 2>&1 &
+          api_pid=$!
+          ./node_modules/.bin/vite --config config/vite.config.ts --host 127.0.0.1 --strictPort > "$RUNNER_TEMP/cpp-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "http://127.0.0.1:$URDF_API_PORT/version" >/dev/null
+          curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "$STUDIO_URL/" >/dev/null
+          npm run test:usd:n220
+          node --test tools/usd-viewer/test-mujoco-runtime.mjs
+      - if: failure()
+        run: tail -n 150 "$RUNNER_TEMP"/cpp-*.log || true
