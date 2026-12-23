@@ -26,14 +26,14 @@ Set `STUDIO_URL` to override the default `http://127.0.0.1:5173`, or
 
 The fixture is the first Studio-exported USDZ with an edited shoulder and
 elbow, stored gzip-compressed. It includes the robot geometry and source
-license. The test moves only the shoulder, checks the elbow relative to it,
-and compares both rendered world transforms after opening the second USDZ
-alone in a new browser context.
+license. The test moves the shoulder and checks that the elbow follows. It then edits
+the elbow, reloads Studio, recovers both joint poses, and compares their
+rendered world transforms after opening the second USDZ alone.
 
 Robot asset by Comau, distributed under CC BY 4.0. Studio edits the pose
 and packages the source layers. [Original N220-27 dataset at the fixture revision](https://huggingface.co/datasets/Comau/N220-27/tree/23af882268334b945e36955107603f904b83d554).
 
-The **N-220-27 USDZ regression** GitHub Actions workflow runs this test on
+The **N-220-27 USDZ regression** GitHub Actions workflow runs this test and the six pose-layer orders on
 pull requests and pushes to `urdf-studio-main` or `main` that touch the viewer, export code, or
 test inputs. It also supports manual runs.
 
