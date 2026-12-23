@@ -24,6 +24,8 @@ const AUDIT_PARAMS = {
     "node_modules",
     "third_party",
   ],
+  // Generated npm assets are third-party source, not repo-owned declarations.
+  ignoredRelativeDirectories: ["web/public/usd-viewer/vendor/materialx/npm"],
   sourceExtensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
   schemaVersion: 1,
   sourceLineNumberOffset: 1,
@@ -47,11 +49,12 @@ const toRel = (absolutePath) => path.relative(root, absolutePath).replace(/\\/g,
 
 const walkSourceFiles = (directory, files = []) => {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory() && isIgnoredDirectory(entry.name)) {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory() && (isIgnoredDirectory(entry.name) ||
+      AUDIT_PARAMS.ignoredRelativeDirectories.includes(toRel(fullPath)))) {
       continue;
     }
 
-    const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       walkSourceFiles(fullPath, files);
       continue;
