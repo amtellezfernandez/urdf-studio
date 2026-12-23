@@ -13,6 +13,13 @@ export type SourceEntryWorldLayoutImportOptions = {
 };
 
 export type SourceEntryActions = {
+  nativeDraftRecovery?: {
+    label: string;
+    format: NativeRobotFormat;
+    savedAt: string;
+    onRecover: () => void;
+    onDiscard: () => void;
+  };
   onFolderSelected: (
     fileList: UrdfFileInput,
     options?: { preserveCameras?: boolean }
