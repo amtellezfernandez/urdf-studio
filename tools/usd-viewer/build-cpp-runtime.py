@@ -55,6 +55,8 @@ def compile_usd():
     replace(script, "https://boostorg.jfrog.io/artifactory/main/release/1.82.0/source/boost_1_82_0.zip", pin["archives"][0]["url"], 2)
     replace(script, "https://github.com/sdunkel/wasmtbb/archive/refs/heads/master.zip", pin["archives"][1]["url"])
     replace(script, "https://github.com/PixarAnimationStudios/OpenSubdiv/archive/v3_6_0.zip", pin["archives"][2]["url"])
+    # The upstream bootstrap references an Apple-only helper on Linux.
+    replace(script, "if MacOS() or Linux():\n    if apple_utils.IsHostArm():", "if MacOS():\n    if apple_utils.IsHostArm():")
     # Fail closed for any download not preverified in the lock.
     replace(script, 'filename = url.split("/")[-1]', 'filename = url.split("/")[-1]\n        if not os.path.isfile(filename):\n            raise RuntimeError("Unpinned or missing archive: " + url)')
     # Tint and all of its DEPS are immutable Git revisions. The upstream
@@ -79,7 +81,7 @@ def compile_usd():
     # Legacy integration expects a global factory and filesystem convenience
     # functions. Adapt the public Module API, not the compiler's internals.
     with (OUT / "emHdBindings.js").open("a") as stream:
-        stream.write("\nif(typeof globalThis !== 'undefined') { globalThis['NEEDLE:USD:GET'] = async (...args) => { const module = await getUsdModule(...args); module.FS_readdir = module.FS.readdir.bind(module.FS); module.FS_analyzePath = module.FS.analyzePath.bind(module.FS); return module; }; }\n")
+        stream.write("\nif(typeof globalThis !== 'undefined') { globalThis['NEEDLE:USD:GET'] = async (...args) => { const module = await getUsdModule(...args); for (const name of ['readdir', 'analyzePath', 'createPath', 'createDataFile', 'unlink']) module['FS_' + name] = module.FS[name].bind(module.FS); return module; }; }\n")
 
 def compile_mujoco():
     pin = LOCK["mujocoCandidate"]
@@ -91,6 +93,9 @@ def compile_mujoco():
         path = WORK / "deps" / name
         checkout(dependency, path)
         cmake_args.append(f"-DFETCHCONTENT_SOURCE_DIR_{name.upper()}={path}")
+    # Emscripten provides libm functions through its libc; native find_library
+    # does not locate a separate library in the cross-compilation sysroot.
+    replace(WORK / "deps/ccd/src/CMakeLists.txt", "if(NOT WIN32)\n  find_library(LIBM_LIBRARY NAMES m)", "if(NOT WIN32 AND NOT EMSCRIPTEN)\n  find_library(LIBM_LIBRARY NAMES m)")
     replace(source / "CMakeLists.txt", "add_library(mujoco SHARED", "add_library(mujoco STATIC")
     replace(source / "plugin/elasticity/CMakeLists.txt", "add_library(elasticity SHARED)", "add_library(elasticity STATIC)")
     # Upstream source predates the pinned compiler; retain warnings but avoid
