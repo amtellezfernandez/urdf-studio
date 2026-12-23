@@ -1,5 +1,7 @@
 import {
   Vector3,
+  Matrix4,
+  Quaternion,
   Box3,
   PerspectiveCamera,
   Scene,
@@ -30,6 +32,7 @@ import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import "./bindings/emHdBindings.js";
+import { collectUsdStructure } from "./usdStructure.js";
 
 const getUsdModule = globalThis["NEEDLE:USD:GET"];
 
@@ -54,7 +57,7 @@ const SKIP_FILES = [
 const SYS_DIRS = ["/dev/", "/proc/", "/home/", "/tmp/", "/usd/"];
 
 export function init(options = { container: null, hdrPath: null }) {
-  return new Promise((resolveInit) => {
+  return new Promise((resolveInit, rejectInit) => {
     if (!options?.container) {
       throw new Error("init: options.container is required");
     }
@@ -127,19 +130,12 @@ export function init(options = { container: null, hdrPath: null }) {
           USD = Usd;
           if (resolveUsdReady) resolveUsdReady(USD);
           animate();
+          resolveInit(handle);
+        }).catch((error) => {
+          rejectInit(error);
         });
       } catch (error) {
-        if (error.toString().indexOf("SharedArrayBuffer") >= 0) {
-          console.log(
-            error,
-            "Your current browser doesn't support SharedArrayBuffer which is required for USD."
-          );
-        } else {
-          console.log(
-            "Your current browser doesn't support USD-for-web. Error during initialization: " +
-              error
-          );
-        }
+        rejectInit(error);
       }
 
       let timeout = 40;
@@ -288,6 +284,8 @@ export function init(options = { container: null, hdrPath: null }) {
           stage = window.driver.GetStage();
         }
         window.usdStage = stage;
+        usdJointValues.clear();
+        usdJointInitialTransforms = new WeakMap();
         // SimReady roots commonly keep robot geometry behind payload arcs.
         // The browser delegate does not implicitly load those payloads, so
         // request the complete stage before the first draw. This is safe for
@@ -308,6 +306,14 @@ export function init(options = { container: null, hdrPath: null }) {
         post("USD_AXIS_ADAPTER", axisAdapter);
 
         fitCameraToSelection(window.camera, window._controls, [window.usdRoot]);
+        window.usdStructure = collectUsdStructure(stage);
+        usdBodyFrames.clear();
+        for (const { body0Path } of window.usdStructure.joints) {
+          if (body0Path && !usdBodyFrames.has(body0Path)) {
+            usdBodyFrames.set(body0Path, readUsdBodyFrame(stage, body0Path));
+          }
+        }
+        post("USD_STRUCTURE", { structure: window.usdStructure });
         ready = true;
 
         const root = {};
@@ -790,6 +796,7 @@ export function init(options = { container: null, hdrPath: null }) {
             }
           } catch (e) {
             console.warn("loadFromURL error", e);
+            throw e;
           }
         },
         // Load from array buffer entries mounted into the in-memory FS
@@ -847,9 +854,12 @@ export function init(options = { container: null, hdrPath: null }) {
               const dir =
                 root.slice(0, root.length - (fileNameOnly?.length || 0)) || "/";
               await loadUsdFile(dir, fileNameOnly, root, true);
+            } else {
+              throw new Error("No USD root file was found in the loaded package");
             }
           } catch (e) {
             console.warn("loadFromEntries error", e);
+            throw e;
           }
         },
         // Load from a DataTransfer (e.g., from a drag/drop event)
@@ -935,18 +945,20 @@ export function init(options = { container: null, hdrPath: null }) {
       document.addEventListener(
         "DOMContentLoaded",
         () => {
-          run();
           try {
-            if (resolveInit) resolveInit(handle);
-          } catch {}
+            run();
+          } catch (error) {
+            rejectInit(error);
+          }
         },
         { once: true }
       );
     } else {
-      run();
       try {
-        if (resolveInit) resolveInit(handle);
-      } catch {}
+        run();
+      } catch (error) {
+        rejectInit(error);
+      }
     }
   });
 }
@@ -964,27 +976,206 @@ function post(type, payload = {}) {
   } catch {}
 }
 
+function forUsdObjects(callback) {
+  if (window.usdRoot?.traverse) window.usdRoot.traverse(callback);
+}
+
+function applyUsdSelection(path) {
+  forUsdObjects((object) => {
+    const selected = Boolean(path) && object.userData?.usdPath === path;
+    object.userData ??= {};
+    if (selected && object.material?.emissive?.set) {
+      if (object.userData.usdPreviousEmissive === undefined) {
+        object.userData.usdPreviousEmissive = object.material.emissive.getHex();
+      }
+      object.material.emissive.setHex(0x2f80ed);
+    } else if (!selected && object.userData.usdPreviousEmissive !== undefined) {
+      object.material?.emissive?.setHex?.(object.userData.usdPreviousEmissive);
+      delete object.userData.usdPreviousEmissive;
+    }
+  });
+}
+
+function applyUsdHiddenPaths(paths) {
+  const hidden = new Set(Array.isArray(paths) ? paths : []);
+  forUsdObjects((object) => {
+    const objectPath = object.userData?.usdPath;
+    if (!objectPath) return;
+    object.visible = !Array.from(hidden).some(
+      (path) => objectPath === path || objectPath.startsWith(`${path}/`)
+    );
+  });
+}
+
+const usdJointValues = new Map();
+const usdBodyFrames = new Map();
+
+// Hydra mesh transforms may live on instances beneath the rigid body.
+// Resolve its authored frame in stage space for the common TRS/matrix stacks.
+function readUsdBodyFrame(stage, path) {
+  const frame = new Matrix4();
+  let prefix = "";
+  for (const segment of path.split("/").filter(Boolean)) {
+    prefix += "/" + segment;
+    const prim = stage.GetPrimAtPath(prefix);
+    try {
+      for (const op of prim.GetAttribute("xformOpOrder").Get() ?? []) {
+        if (op === "!resetXformStack!") { frame.identity(); continue; }
+        const key = op.replace(/^!invert!/, "");
+        const value = prim.GetAttribute(key).Get();
+        const matrix = new Matrix4();
+        switch (key.split(":")[1]) {
+          case "translate": matrix.makeTranslation(...value); break;
+          case "scale": matrix.makeScale(...value); break;
+          case "orient": matrix.makeRotationFromQuaternion(new Quaternion(value[1], value[2], value[3], value[0]).normalize()); break;
+          case "transform": matrix.fromArray(Array.from(value).flat()); break;
+          default: return null;
+        }
+        frame.multiply(key === op ? matrix : matrix.invert());
+      }
+    } finally { prim.delete?.(); }
+  }
+  return frame;
+}
+let usdJointInitialTransforms = new WeakMap();
+
+function findUsdObjects(path) {
+  const objects = [];
+  forUsdObjects((object) => {
+    const objectPath = object.userData?.usdPath;
+    if (path && objectPath && (objectPath === path || objectPath.startsWith(`${path}/`))) {
+      objects.push(object);
+    }
+  });
+  return objects;
+}
+
+function findUsdAnchor(path) {
+  const objects = findUsdObjects(path);
+  return objects.find((object) => object.userData?.usdPath === path) || objects[0] || null;
+}
+
+function captureUsdInitialTransforms() {
+  window.usdRoot?.updateMatrixWorld?.(true);
+  forUsdObjects((object) => {
+    if (!usdJointInitialTransforms.has(object)) {
+      usdJointInitialTransforms.set(object, object.matrixWorld.clone());
+    }
+  });
+}
+
+function applyWorldMatrix(object, worldMatrix, finalWorldMatrices) {
+  const parent = object.parent;
+  const parentWorld = parent && finalWorldMatrices.get(parent)
+    ? finalWorldMatrices.get(parent)
+    : parent?.matrixWorld;
+  const localMatrix = parentWorld
+    ? new Matrix4().copy(parentWorld).invert().multiply(worldMatrix)
+    : worldMatrix;
+  localMatrix.decompose(object.position, object.quaternion, object.scale);
+  object.updateMatrix();
+}
+
+function applyUsdJointValues(joints) {
+  captureUsdInitialTransforms();
+  const finalWorldMatrices = new Map();
+  forUsdObjects((object) => {
+    const initial = usdJointInitialTransforms.get(object);
+    if (initial) finalWorldMatrices.set(object, initial.clone());
+  });
+
+  const children = new Map();
+  const byChild = new Map();
+  for (const joint of joints ?? []) {
+    if (!joint.body1Path) continue;
+    byChild.set(joint.body1Path, joint);
+    if (!children.has(joint.body0Path)) children.set(joint.body0Path, []);
+    children.get(joint.body0Path).push(joint.body1Path);
+  }
+  const movingBodies = (path, result = new Set()) => {
+    if (result.has(path)) return result;
+    result.add(path);
+    for (const child of children.get(path) ?? []) movingBodies(child, result);
+    return result;
+  };
+  const ordered = [];
+  const visited = new Set();
+  function visit(joint) {
+    if (!joint || visited.has(joint)) return;
+    visited.add(joint);
+    visit(byChild.get(joint.body0Path));
+    ordered.push(joint);
+  }
+  byChild.forEach(visit);
+  const bodyOffsets = new Map();
+  for (const joint of ordered) {
+    const value = Number(usdJointValues.get(joint.path) || 0);
+    if (!joint.body1Path || !joint.axis || !Number.isFinite(value) || value === 0) continue;
+    const body0 = findUsdAnchor(joint.body0Path);
+    const body0World = body0 ? finalWorldMatrices.get(body0) || body0.matrixWorld : null;
+    const authored = usdBodyFrames.get(joint.body0Path);
+    const body0Frame = authored
+      ? (bodyOffsets.get(joint.body0Path) ?? new Matrix4()).clone().multiply(window.usdRoot.matrixWorld).multiply(authored)
+      : body0World || window.usdRoot.matrixWorld;
+    const jointFrame = new Matrix4().copy(body0Frame);
+    if (joint.localRotation) {
+      jointFrame.multiply(
+        new Matrix4().makeRotationFromQuaternion(new Quaternion(...joint.localRotation))
+      );
+    }
+    const pivot = new Vector3(...(joint.localPosition || [0, 0, 0])).applyMatrix4(body0Frame);
+    const axisOrigin = new Vector3(0, 0, 0).applyMatrix4(jointFrame);
+    const axisPoint = new Vector3(...joint.axis).applyMatrix4(jointFrame);
+    const axis = axisPoint.sub(axisOrigin).normalize();
+    if (!Number.isFinite(axis.length()) || axis.lengthSq() === 0) continue;
+    const delta = new Matrix4();
+    if (joint.jointType === "revolute") {
+      const toPivot = new Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z);
+      const rotation = new Matrix4().makeRotationAxis(axis, value);
+      const fromPivot = new Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z);
+      delta.multiply(fromPivot).multiply(rotation).multiply(toPivot);
+    } else if (joint.jointType === "prismatic") {
+      delta.makeTranslation(axis.x * value, axis.y * value, axis.z * value);
+    } else {
+      continue;
+    }
+    const bodies = movingBodies(joint.body1Path);
+    const affected = new Set();
+    for (const body of bodies) {
+      bodyOffsets.set(body, delta.clone().multiply(bodyOffsets.get(body) ?? new Matrix4()));
+      for (const object of findUsdObjects(body)) {
+        object.traverse((child) => affected.add(child));
+      }
+    }
+    for (const object of affected) {
+      const current = finalWorldMatrices.get(object);
+      if (current) finalWorldMatrices.set(object, delta.clone().multiply(current));
+    }
+  }
+
+  for (const [object, worldMatrix] of finalWorldMatrices) {
+    applyWorldMatrix(object, worldMatrix, finalWorldMatrices);
+  }
+  window.usdRoot?.updateMatrixWorld?.(true);
+}
+
 async function bootstrap() {
   try {
     handle = await init({
       container,
       hdrPath: "/usd-viewer/environments/neutral.hdr",
     });
-  } catch (e) {
-    console.warn("[USD Iframe] init error", e);
-  } finally {
     post("IFRAME_READY");
+  } catch (e) {
+    console.error("[USD Iframe] init error", e);
+    post("ERROR", { error: String(e?.message || e) });
   }
 }
 
 // helper to load entries [{ path, buffer(ArrayBuffer) }, ...]
 async function loadFromEntries(entries, primaryPath) {
-  try {
-    if (!handle?.loadFromEntries) return;
-    await handle.loadFromEntries(entries, primaryPath);
-  } catch (e) {
-    console.warn("[USD Iframe] loadFromEntries error", e);
-  }
+  if (!handle?.loadFromEntries) throw new Error("USD viewer is not ready");
+  await handle.loadFromEntries(entries, primaryPath);
 }
 
 window.addEventListener("message", async (evt) => {
@@ -992,9 +1183,20 @@ window.addEventListener("message", async (evt) => {
   if (!data || typeof data !== "object") return;
   try {
     switch (data.type) {
+      case "USD_SELECT_PRIM":
+        applyUsdSelection(data.path || null);
+        break;
+      case "USD_SET_HIDDEN_PRIMS":
+        applyUsdHiddenPaths(data.paths);
+        break;
+      case "USD_SET_JOINT_VALUES":
+        for (const [path, value] of Object.entries(data.values || {})) usdJointValues.set(path, Number(value));
+        applyUsdJointValues(window.usdStructure?.joints);
+        break;
       case "USD_LOAD_URL":
         post("USD_LOADING_START");
-        await handle?.loadFromURL?.(data.url);
+        if (!handle?.loadFromURL) throw new Error("USD viewer is not ready");
+        await handle.loadFromURL(data.url);
         post("USD_LOADED");
         break;
       case "USD_CLEAR":
@@ -1009,7 +1211,8 @@ window.addEventListener("message", async (evt) => {
         break;
     }
   } catch (e) {
-    console.warn("[USD Iframe] message error", e);
+    console.error("[USD Iframe] message error", e);
+    post("ERROR", { error: String(e?.message || e) });
   }
 });
 

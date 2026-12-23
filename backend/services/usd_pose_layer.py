@@ -1,0 +1,139 @@
+"""Author a static articulated pose over a sibling USD source layer."""
+
+import math
+from pathlib import Path
+
+
+def export_pose_layer(source: Path, values: dict[str, float]) -> str:
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+
+    stage = Usd.Stage.Open(str(source))
+    cache = UsdGeom.XformCache()
+    identity = Gf.Matrix4d(1)
+    incoming = {}
+    found = set()
+    for prim in stage.Traverse():
+        if not prim.IsA(UsdPhysics.Joint):
+            continue
+        path = str(prim.GetPath())
+        found.add(path)
+        joint = UsdPhysics.Joint(prim)
+        parents = joint.GetBody0Rel().GetForwardedTargets()
+        children = joint.GetBody1Rel().GetForwardedTargets()
+        value = values.get(path, 0)
+        if not children:
+            if value:
+                raise ValueError(f"{path} has no child body")
+            continue
+        child = children[0]
+        if child in incoming:
+            raise ValueError(f"Multiple joints drive {child}")
+        parent = parents[0] if parents else None
+        motion = Gf.Matrix4d(1)
+        if value:
+            if not isinstance(value, (float, int)) or not math.isfinite(value):
+                raise ValueError(f"Invalid joint value for {path}")
+            if prim.IsA(UsdPhysics.RevoluteJoint):
+                api = UsdPhysics.RevoluteJoint(prim)
+            elif prim.IsA(UsdPhysics.PrismaticJoint):
+                api = UsdPhysics.PrismaticJoint(prim)
+            else:
+                raise ValueError(f"Unsupported motion for {path}")
+            axis = Gf.Vec3d.Axis("XYZ".index(api.GetAxisAttr().Get()))
+            if prim.IsA(UsdPhysics.RevoluteJoint):
+                motion.SetRotate(Gf.Rotation(axis, math.degrees(value)))
+            else:
+                motion.SetTranslate(axis * value)
+            frame = Gf.Matrix4d(1).SetRotate(Gf.Quatd(joint.GetLocalRot0Attr().Get()))
+            frame.SetTranslateOnly(Gf.Vec3d(joint.GetLocalPos0Attr().Get()))
+            if parent:
+                frame *= cache.GetLocalToWorldTransform(stage.GetPrimAtPath(parent))
+            motion = frame.GetInverse() * motion * frame
+        incoming[child] = (parent, motion)
+    if values.keys() - found:
+        raise ValueError("Pose contains joints outside this stage")
+
+    deltas = {}
+    def delta(path, visiting):
+        if path not in incoming:
+            return identity
+        if path in visiting:
+            raise ValueError("Cyclic articulation")
+        if path not in deltas:
+            parent, motion = incoming[path]
+            deltas[path] = motion * delta(parent, visiting | {path})
+        return deltas[path]
+
+    result = Usd.Stage.CreateInMemory("pose.usda")
+    # Stage metadata such as upAxis and defaultPrim is read from the root layer.
+    for key in ("defaultPrim", "upAxis", "metersPerUnit", "timeCodesPerSecond", "framesPerSecond"):
+        if stage.HasAuthoredMetadata(key):
+            result.SetMetadata(key, stage.GetMetadata(key))
+    for path in incoming:
+        body = stage.GetPrimAtPath(path)
+        if not body:
+            raise ValueError(f"Missing body {path}")
+        offset = delta(path, set())
+        # Express the posed world matrix in its namespace parent's posed frame.
+        ancestor = body.GetParent()
+        parent_world = cache.GetLocalToWorldTransform(ancestor)
+        while ancestor and ancestor.GetPath() not in incoming:
+            ancestor = ancestor.GetParent()
+        inherited = delta(ancestor.GetPath(), set()) if ancestor else identity
+        reset = UsdGeom.Xformable(body).GetResetXformStack()
+        if reset:
+            inherited = parent_world = identity
+        if offset == inherited:
+            continue
+        local = cache.GetLocalToWorldTransform(body) * offset * (parent_world * inherited).GetInverse()
+        xf = UsdGeom.Xformable(result.OverridePrim(path))
+        op = xf.AddTransformOp(opSuffix="studioPose")
+        op.Set(local)
+        xf.SetXformOpOrder([op], reset)
+    layer = Sdf.Layer.CreateAnonymous("pose.usda")
+    layer.TransferContent(result.GetRootLayer())
+    layer.subLayerPaths = ["./" + source.name]
+    return layer.ExportToString()
+
+
+def write_pose_package(source: Path, source_root: Path, values: dict[str, float], output: Path) -> None:
+    """Keep package-relative asset paths intact and put the pose first in the USDZ."""
+    from pxr import Ar, Sdf, UsdUtils
+
+    layers, assets, unresolved = UsdUtils.ComputeAllDependencies(str(source))
+    # SimReady materials can reference this renderer-provided shader by name.
+    missing = sorted(set(unresolved) - {"OmniPBR.mdl"})
+    if missing:
+        raise ValueError(f"Missing USD package assets: {', '.join(missing)}")
+
+    paths = {source}
+    for asset in [layer.realPath for layer in layers] + list(assets):
+        outer, _ = Ar.SplitPackageRelativePathOuter(str(asset))
+        path = Path(outer).resolve()
+        if not path.is_relative_to(source_root) or not path.is_file():
+            raise ValueError("A USD dependency is outside the selected source package.")
+        paths.add(path)
+    paths.update(p for p in source_root.rglob("LICENSE*") if p.is_file() and p.resolve().is_relative_to(source_root))
+
+    pose = Sdf.Layer.CreateAnonymous("pose.usda")
+    pose.ImportFromString(export_pose_layer(source, values))
+    pose.subLayerPaths = ["./assets/" + source.relative_to(source_root).as_posix()]
+    pose_path = output.with_suffix(".usda")
+    pose.Export(str(pose_path))
+
+    writer = Sdf.ZipFileWriter.CreateNew(str(output))
+    if not writer.AddFile(str(pose_path), "pose.usda"):
+        raise ValueError("Could not package the USD pose.")
+    for path in sorted(paths):
+        if not writer.AddFile(str(path), "assets/" + path.relative_to(source_root).as_posix()):
+            raise ValueError(f"Could not package {path.name}.")
+    if not writer.Save():
+        raise ValueError("Could not finish the USDZ package.")
+
+    packaged_layers, packaged_assets, missing = UsdUtils.ComputeAllDependencies(str(output))
+    for asset in [layer.realPath for layer in packaged_layers] + list(packaged_assets):
+        outer, _ = Ar.SplitPackageRelativePathOuter(str(asset))
+        if Path(outer) != output:
+            raise ValueError("A USD dependency still resolves outside the exported package.")
+    if set(missing) - {"OmniPBR.mdl"}:
+        raise ValueError("The exported USDZ could not resolve all source assets.")
