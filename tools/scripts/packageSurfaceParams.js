@@ -1,3 +1,4 @@
+import { GENERATED_VIEWER_RUNTIME_DIRS } from "./viewerRuntimeParams.js";
 import { VIEWER_ASSETS } from "./viewerAssetParams.js";
 
 export const PACKAGE_SURFACE_CHECK = {
@@ -27,6 +28,8 @@ export const PACKAGE_SURFACE_CHECK = {
     "node_modules/",
     "web/node_modules/",
     ...VIEWER_ASSETS.map(asset => asset.destination + "/"),
+    ...GENERATED_VIEWER_RUNTIME_DIRS.map(directory => directory + "/"),
+    "web/public/usd-viewer/vendor/.adapter-tmp-",
     "dist/",
     "web/dist/",
     "amd-hackathon/",

@@ -1,0 +1,16 @@
+{
+  "openUsdCandidate": {
+    "repository": "https://github.com/needle-tools/OpenUSD.git",
+    "revision": "aeb3755fe96a92321b6c7c5887bcdddc860645cc",
+    "emsdkRepository": "https://github.com/emscripten-core/emsdk.git",
+    "emsdkRevision": "7815dcaa5c97ee387e925137a42dd4219e7cec82",
+    "emscriptenVersion": "3.1.55",
+    "buildTarget": "wasm",
+    "buildVariant": "release",
+    "status": "candidate-not-verified-against-legacy-binaries"
+  },
+  "mujocoLegacy": {
+    "upstream": "https://github.com/zalo/mujoco_wasm",
+    "status": "original-source-revision-and-toolchain-not-recorded"
+  }
+}

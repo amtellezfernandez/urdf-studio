@@ -75,6 +75,7 @@ jobs:
           curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "http://127.0.0.1:$URDF_API_PORT/version" >/dev/null
           curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "$STUDIO_URL/" >/dev/null
           npm run test:usd:n220
+          node --test tools/usd-viewer/test-mujoco-runtime.mjs
       - name: Show Studio logs on failure
         if: failure()
         run: tail -n 150 "$RUNNER_TEMP"/n220-*.log || true

@@ -1,30 +1,22 @@
 # OpenUSD browser binding
 
-The checked-in files under `web/public/usd-viewer/bindings/` are the runtime
-artifacts used by the application. They are not hand-edited: regenerate them
-from the pinned OpenUSD/HdEmscripten source before replacing them.
+The runtime downloaded during npm ci is an approved legacy artifact release,
+not a verified C++ source rebuild. Its bytes and original Studio revision are
+pinned in tools/scripts/viewerRuntimeParams.js. Do not edit the generated
+files in web/public/usd-viewer/bindings.
 
-The current artifact was built from OpenUSD `pxrInternal_v0_24` and contains a
-custom `Emscripten_Rprim`. The application-side renderer supports `constant`,
-`uniform`, and `vertex` display colors, but the current binary still rejects
-`uniform` in its Hydra primvar sync. A rebuilt binding must make this check
-pass in the browser before it is committed:
-
-```text
-displayColor interpolation=uniform -> updatePrimvar(..., "uniform")
-```
-
-The source and Emscripten SDK are intentionally build inputs, not vendored
-runtime files. To bootstrap the pinned source and Emscripten 3.1.55 into the
-repository cache and build the binding, run:
+To build an isolated candidate from the pinned OpenUSD and SDK revisions:
 
 ```bash
 node tools/usd-viewer/build-bindings.mjs --bootstrap
 ```
 
-For CI or an already provisioned machine, set `OPENUSD_EMSCRIPTEN_SOURCE` to
-the `needle/feature/wasm-improvements` checkout and `EMSDK` to the activated
-Emscripten checkout, then run the same script without `--bootstrap`.
+The candidate is written to .cache/usd-wasm/candidate, never the active viewer.
+Alternatively supply OPENUSD_EMSCRIPTEN_SOURCE and EMSDK checkouts matching
+wasm-build-lock.json. The script prints candidate hashes. The candidate
+source and compiler pins do not claim provenance for the legacy release.
+A promoted build must pass the browser regression, including uniform
+displayColor interpolation, and have independently reproduced hashes.
 
 ## Comau N-220-27 USDZ regression
 

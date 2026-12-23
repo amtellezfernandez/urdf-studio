@@ -59,3 +59,11 @@ backend/tests/
 /web/public/usd-viewer/vendor/three.tmp-*/
 /web/public/usd-viewer/vendor/fflate.tmp-*/
 /web/public/usd-viewer/vendor/materialx/npm.tmp-*/
+
+# Generated WASM runtimes and adapted viewer source outputs
+/web/public/mujoco/wasm/
+/web/public/usd-viewer/bindings/
+/web/public/usd-viewer/vendor/materialx/
+/web/public/usd-viewer/vendor/gaussian/
+/web/public/usd-viewer/vendor/vdb/
+/web/public/usd-viewer/vendor/.adapter-tmp-*/

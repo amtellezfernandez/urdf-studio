@@ -3,10 +3,12 @@ import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobot
 import { toast } from "sonner";
 import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
 
-const DATABASE_NAME = "urdfstudio-native-drafts";
-const STORE_NAME = "latest";
-const DRAFT_KEY = "source";
-const POSE_KEY = "urdfstudio-native-draft-pose";
+const NATIVE_DRAFT_STORAGE = {
+  databaseName: "urdfstudio-native-drafts",
+  storeName: "latest",
+  draftKey: "source",
+  poseKey: "urdfstudio-native-draft-pose",
+} as const;
 
 type StoredNativeDraft = {
   format: NativeRobotSource["format"];
@@ -22,8 +24,8 @@ type StoredNativeDraft = {
 const openDatabase = (): Promise<IDBDatabase | null> => {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
-    const request = indexedDB.open(DATABASE_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
+    const request = indexedDB.open(NATIVE_DRAFT_STORAGE.databaseName, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(NATIVE_DRAFT_STORAGE.storeName);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => resolve(null);
   });
@@ -33,7 +35,7 @@ const readDraft = async (): Promise<StoredNativeDraft | null> => {
   const database = await openDatabase();
   if (!database) return null;
   const draft = await new Promise<StoredNativeDraft | null>((resolve) => {
-    const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(DRAFT_KEY);
+    const request = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readonly").objectStore(NATIVE_DRAFT_STORAGE.storeName).get(NATIVE_DRAFT_STORAGE.draftKey);
     request.onsuccess = () => resolve(request.result ?? null);
     request.onerror = () => resolve(null);
   });
@@ -59,8 +61,8 @@ const writeDraft = async (
     savedAt: new Date().toISOString(),
   };
   await new Promise<void>((resolve) => {
-    const transaction = database.transaction(STORE_NAME, "readwrite");
-    transaction.objectStore(STORE_NAME).put(draft, DRAFT_KEY);
+    const transaction = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readwrite");
+    transaction.objectStore(NATIVE_DRAFT_STORAGE.storeName).put(draft, NATIVE_DRAFT_STORAGE.draftKey);
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => resolve();
   });
@@ -84,8 +86,8 @@ const clearDraft = async (): Promise<void> => {
   const database = await openDatabase();
   if (!database) return;
   await new Promise<void>((resolve) => {
-    const transaction = database.transaction(STORE_NAME, "readwrite");
-    transaction.objectStore(STORE_NAME).delete(DRAFT_KEY);
+    const transaction = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readwrite");
+    transaction.objectStore(NATIVE_DRAFT_STORAGE.storeName).delete(NATIVE_DRAFT_STORAGE.draftKey);
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => resolve();
   });
@@ -129,7 +131,7 @@ export const useNativeRobotDraft = ({
     return useNativeRobotStructureStore.subscribe((state, previous) => {
       if (!state.structure || state.jointValues === previous.jointValues) return;
       try {
-        localStorage.setItem(POSE_KEY, JSON.stringify({ draftId, values: state.jointValues }));
+        localStorage.setItem(NATIVE_DRAFT_STORAGE.poseKey, JSON.stringify({ draftId, values: state.jointValues }));
       } catch {
         toast.error("Browser storage could not save the USD pose.");
       }
@@ -140,7 +142,7 @@ export const useNativeRobotDraft = ({
     if (!recoveryDraft) return;
     const source = toSource(recoveryDraft);
     try {
-      const pose = JSON.parse(localStorage.getItem(POSE_KEY) ?? "null");
+      const pose = JSON.parse(localStorage.getItem(NATIVE_DRAFT_STORAGE.poseKey) ?? "null");
       if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId) source.jointValues = pose.values;
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
     setNativeRobotSource(source);
