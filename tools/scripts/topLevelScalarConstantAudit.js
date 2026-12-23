@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { PACKAGE_SURFACE_CHECK } from "./packageSurfaceParams.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +24,11 @@ const AUDIT_PARAMS = {
     "dist",
     "node_modules",
     "third_party",
+  ],
+  // Generated npm assets are third-party source, not repo-owned declarations.
+  ignoredRelativeDirectories: [
+    "web/public/usd-viewer/vendor/materialx/npm",
+    ...PACKAGE_SURFACE_CHECK.vendorBundles.map(bundle => bundle.root.replace(/\/$/, "")),
   ],
   sourceExtensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
   schemaVersion: 1,
@@ -47,11 +53,12 @@ const toRel = (absolutePath) => path.relative(root, absolutePath).replace(/\\/g,
 
 const walkSourceFiles = (directory, files = []) => {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory() && isIgnoredDirectory(entry.name)) {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory() && (isIgnoredDirectory(entry.name) ||
+      AUDIT_PARAMS.ignoredRelativeDirectories.includes(toRel(fullPath)))) {
       continue;
     }
 
-    const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       walkSourceFiles(fullPath, files);
       continue;

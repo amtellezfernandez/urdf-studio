@@ -24,8 +24,13 @@
     <script type="importmap">
       {"imports": {
         "three": "https://unpkg.com/three@0.163.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.163.0/examples/jsm/"
+        "three/addons/": "https://unpkg.com/three@0.163.0/examples/jsm/",
+        "three/examples/jsm/": "https://unpkg.com/three@0.163.0/examples/jsm/",
+        "@needle-tools/materialx": "./vendor/materialx/npm/index.js"
       }}
+    </script>
+    <script>
+      globalThis.NEEDLE_MATERIALX_LOCATION = new URL("./vendor/materialx/npm/bin/", document.baseURI).href;
     </script>
     <script type="module" src="main.js"></script>
   </body>

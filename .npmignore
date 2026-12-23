@@ -49,3 +49,6 @@ backend/tests/
 **/*.test.jsx
 **/*.test.mjs
 **/*.test.cjs
+
+# Generated MaterialX npm assets (copied during install/build)
+/web/public/usd-viewer/vendor/materialx/npm/
