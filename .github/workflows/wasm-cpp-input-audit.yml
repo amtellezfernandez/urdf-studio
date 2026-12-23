@@ -1,24 +1,46 @@
-name: WASM C++ input audit
+name: MuJoCo candidate browser audit
 on:
   push:
     branches: [maintenance/wasm-cpp-input-audit]
 permissions:
   contents: read
+  actions: read
 jobs:
-  inputs:
+  browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      URDF_WEB_PORT: "15173"
+      STUDIO_URL: http://127.0.0.1:15173
     steps:
-      - name: Identify immutable compiler and archive inputs
-        shell: bash
+      - uses: actions/checkout@v5
+        with:
+          ref: 9c4cd06204122f7424b33a5ac8297af395da89ad
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20.19.6
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: mujoco-a
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: 51446573745
+      - name: Verify reproduced runtime before testing
         run: |
-          set -euxo pipefail
-          docker pull --platform linux/amd64 emscripten/emsdk:3.1.55
-          docker image inspect --format '{{index .RepoDigests 0}}' emscripten/emsdk:3.1.55
-          docker run --rm --platform linux/amd64 emscripten/emsdk:3.1.55 bash -c 'emcc --version; cmake --version; python3 --version; ninja --version || true'
-          curl --fail --location --retry 3 https://archives.boost.io/release/1.82.0/source/boost_1_82_0.zip -o boost.zip
-          sha256sum boost.zip
-          curl --fail --location --retry 3 https://github.com/sdunkel/wasmtbb/archive/dd250b664e918ea6490ce5c68695953514e1f188.zip -o wasmtbb.zip
-          sha256sum wasmtbb.zip
-          curl --fail --location --retry 3 https://github.com/PixarAnimationStudios/OpenSubdiv/archive/7d0ab5530feef693ac0a920585b5c663b80773b3.zip -o opensubdiv.zip
-          sha256sum opensubdiv.zip
+          cd candidate
+          echo "7274e2990e2bf5b21daeaf91c9549b737b0564bdbbb43406d9fb5cf9274e91b3  mujoco_wasm.js" | sha256sum --strict -c -
+          echo "381db0427098a3dbe7f74413ca52b7e4877980461d73b1a166a27a77567988cc  mujoco_wasm.wasm" | sha256sum --strict -c -
+          cp mujoco_wasm.js mujoco_wasm.wasm ../web/public/mujoco/wasm/
+      - run: npx playwright install --with-deps chromium
+      - name: Test newly built MuJoCo
+        run: |
+          ./node_modules/.bin/vite --config config/vite.config.ts --host 127.0.0.1 --strictPort > "$RUNNER_TEMP/cpp-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$web_pid" 2>/dev/null || true' EXIT
+          curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "$STUDIO_URL/" >/dev/null
+          node --test tools/usd-viewer/test-mujoco-runtime.mjs
+      - if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/cpp-web.log" || true
