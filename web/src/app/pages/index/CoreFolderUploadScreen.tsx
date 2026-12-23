@@ -55,6 +55,7 @@ const isHuggingFaceOpenUsdUrl = (value: string): boolean => {
 };
 
 export const CoreFolderUploadScreen = ({
+  nativeDraftRecovery,
   onFolderSelected,
   onGitHubSelected,
   onUrlSelected,
@@ -73,6 +74,7 @@ export const CoreFolderUploadScreen = ({
   const clearCameras = useCameraStore((state) => state.clearCameras);
   const removeCamera = useCameraStore((state) => state.removeCamera);
   const [isLoadingSetup, setIsLoadingSetup] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
   const shouldPreserveCamerasForRobotLoad = useCallback(
     () => useCameraStore.getState().cameras.length > 0,
     []
@@ -257,6 +259,37 @@ export const CoreFolderUploadScreen = ({
           onClearLocal={clearLastLocalFolder}
         />
       )}
+      {nativeDraftRecovery ? (
+        <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/[0.06] p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-foreground">Previous work available</p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setShowRecovery((visible) => !visible)}
+              aria-expanded={showRecovery}
+            >
+              {showRecovery ? "Hide" : "Review"}
+            </Button>
+          </div>
+          {showRecovery ? (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="min-w-0 truncate text-muted-foreground">
+                {nativeDraftRecovery.format} · {nativeDraftRecovery.label}
+              </span>
+              <span className="flex shrink-0 gap-1">
+                <Button type="button" size="sm" onClick={nativeDraftRecovery.onRecover}>
+                  Recover
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={nativeDraftRecovery.onDiscard}>
+                  Discard
+                </Button>
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </SourcePanel>
   );
 
