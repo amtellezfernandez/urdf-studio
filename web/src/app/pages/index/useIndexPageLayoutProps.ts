@@ -249,6 +249,7 @@ const buildViewerLayoutProps = (params: UseIndexPageLayoutPropsParams): ViewerLa
 });
 
 const buildRightSidebarProps = (params: UseIndexPageLayoutPropsParams): RightSidebarProps => ({
+  nativeRobotSource: params.nativeRobotSource,
   workspaceMode: params.workspaceMode,
   assemblyInspector: params.assemblyInspector,
   onDuplicateAssemblyRobot: params.onDuplicateAssemblyRobot,

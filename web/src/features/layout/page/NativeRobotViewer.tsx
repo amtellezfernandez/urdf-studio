@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  useNativeRobotStructureStore,
+  type NativeRobotStructure,
+} from "@/features/layout/page/nativeRobotStructure";
 
 export type NativeRobotFormat = "MJCF" | "USD";
 
@@ -7,6 +11,7 @@ export type NativeRobotSource = {
   files: File[];
   primaryPath: string;
   label: string;
+  jointValues?: Record<string, number>;
   url?: string;
 };
 
@@ -23,6 +28,15 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [axisNotice, setAxisNotice] = useState<string | null>(null);
+  const setStructure = useNativeRobotStructureStore((state) => state.setStructure);
+  const setJointValues = useNativeRobotStructureStore((state) => state.setJointValues);
+  const selectedPath = useNativeRobotStructureStore((state) => state.selectedPath);
+  const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
+  const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
+
+  useEffect(() => {
+    setStructure(null);
+  }, [setStructure, source]);
 
   useEffect(() => {
     setReady(false);
@@ -41,12 +55,34 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         setAxisNotice(adapter.warning || `Axis ${source} → ${target}`);
         if (adapter.warning) console.warn(adapter.warning);
       }
+      if (event.data?.type === "USD_STRUCTURE") {
+        setStructure(event.data.structure as NativeRobotStructure);
+        if (source.jointValues) setJointValues(source.jointValues);
+      }
       if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") onLoaded?.();
       if (event.data?.type === "ERROR") setError(String(event.data.error));
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded]);
+  }, [onLoaded, setJointValues, setStructure, source.jointValues]);
+
+  useEffect(() => {
+    if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
+    frameRef.current.contentWindow.postMessage({ type: "USD_SELECT_PRIM", path: selectedPath }, "*");
+  }, [ready, selectedPath, source.format]);
+
+  useEffect(() => {
+    if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
+    frameRef.current.contentWindow.postMessage(
+      { type: "USD_SET_HIDDEN_PRIMS", paths: Array.from(hiddenPaths) },
+      "*"
+    );
+  }, [hiddenPaths, ready, source.format]);
+
+  useEffect(() => {
+    if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
+    frameRef.current.contentWindow.postMessage({ type: "USD_SET_JOINT_VALUES", values: jointValues }, "*");
+  }, [jointValues, ready, source.format]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

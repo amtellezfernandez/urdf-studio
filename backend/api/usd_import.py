@@ -8,12 +8,17 @@ import shutil
 import tempfile
 import urllib.parse
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
+
+from backend.services.usd_pose_layer import export_pose_layer, write_pose_package
 from pydantic import BaseModel, Field
 
 from backend.core.simulator_security import require_simulator_operator_access_async
@@ -39,10 +44,74 @@ _PACKAGE_SUFFIXES = _USD_SUFFIXES | {
 }
 _MAX_FILE_BYTES = 256 * 1024 * 1024
 _MAX_PACKAGE_FILES = 512
+_MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 
 
 class UsdImportRequest(BaseModel):
     source_url: str = Field(min_length=1, max_length=2048)
+
+
+@asynccontextmanager
+async def uploaded_usd_package(primary_path: str, files: list[UploadFile]):
+    if len(files) == 0 or len(files) > _MAX_PACKAGE_FILES:
+        raise HTTPException(status_code=422, detail="USD package must contain between 1 and 512 files.")
+    root = Path(tempfile.mkdtemp(prefix="urdf-studio-usd-convert-"))
+    try:
+        normalized_primary = primary_path.strip().lstrip("/")
+        primary_file: Path | None = None
+        total_bytes = 0
+        for upload in files:
+            relative = Path(upload.filename or "asset").as_posix().lstrip("/")
+            if ".." in Path(relative).parts:
+                raise HTTPException(status_code=422, detail="USD package contains an unsafe path.")
+            destination = root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            content = await upload.read(_MAX_FILE_BYTES + 1)
+            total_bytes += len(content)
+            if len(content) > _MAX_FILE_BYTES or total_bytes > _MAX_PACKAGE_BYTES:
+                raise HTTPException(status_code=413, detail="USD package is too large.")
+            destination.write_bytes(content)
+            if relative == normalized_primary:
+                primary_file = destination
+        if primary_file is None:
+            raise HTTPException(status_code=422, detail="The selected USD file was not included in the package.")
+        yield primary_file, root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _export_pose(primary: Path, root: Path, values: dict[str, float], output: str):
+    if output == "layer":
+        return export_pose_layer(primary, values)
+    directory = Path(tempfile.mkdtemp(prefix="urdf-studio-pose-export-"))
+    try:
+        package = directory / "pose.usdz"
+        write_pose_package(primary, root, values, package)
+        return FileResponse(
+            package, media_type="model/vnd.usdz+zip", filename=f"{primary.stem}-posed.usdz",
+            background=BackgroundTask(shutil.rmtree, directory, ignore_errors=True),
+        )
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+
+
+@router.post("/pose-layer", response_class=PlainTextResponse)
+async def save_pose_layer(
+    output: Literal["layer", "usdz"] = "layer",
+    primary_path: str = Form(...),
+    joint_values: str = Form(...),
+    files: list[UploadFile] = File(...),
+    _access: None = Depends(require_simulator_operator_access_async),
+) -> Any:
+    async with uploaded_usd_package(primary_path, files) as (primary, root):
+        try:
+            values = json.loads(joint_values)
+            if not isinstance(values, dict):
+                raise ValueError("Expected joint values keyed by prim path")
+            return await run_in_threadpool(_export_pose, primary, root, values, output)
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -175,6 +244,21 @@ async def get_imported_world(import_id: str, _access: None = Depends(require_sim
     if record is None:
         raise HTTPException(status_code=404, detail="OpenUSD import has expired or does not exist.")
     return JSONResponse(content=json.loads(record.world_path.read_text(encoding="utf-8")))
+
+
+@router.post("/imports/{import_id}/pose-layer", response_class=PlainTextResponse)
+async def save_imported_pose_layer(
+    import_id: str, values: dict[str, float],
+    output: Literal["layer", "usdz"] = "layer",
+    _access: None = Depends(require_simulator_operator_access_async),
+) -> Any:
+    record = _IMPORTS.get(import_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Reopen the USD source before exporting its pose.")
+    try:
+        return await run_in_threadpool(_export_pose, record.source_path, record.root / "source", values, output)
+    except (RuntimeError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/imports/{import_id}/assets/{asset_path:path}")
