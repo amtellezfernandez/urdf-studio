@@ -1,3 +1,4 @@
+import { useNativeRobotDraft } from "@/app/pages/index/useNativeRobotDraft";
 import { useState, useCallback, useMemo, startTransition, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -294,6 +295,16 @@ const Index = () => {
   const [scenariosDialogOpen, setScenariosDialogOpen] = useState(false);
   const [waypointRecorderOpen, setWaypointRecorderOpen] = useState(false);
   const hasEnteredWorkspace = hasLoadedFiles || hasWorldOnlyContent;
+  const {
+    discardNativeRobotDraft,
+    recoverNativeRobot,
+    recoveryDraft: nativeRecoveryDraft,
+  } = useNativeRobotDraft({
+    hasEnteredWorkspace,
+    nativeRobotSource,
+    setHasWorldOnlyContent,
+    setNativeRobotSource,
+  });
   const handleOpenWorldOnlyWorkspace = useCallback(() => {
     setHasWorldOnlyContent(true);
   }, []);
@@ -1794,6 +1805,17 @@ const Index = () => {
       thumbnailMode={thumbnailMode}
       thumbnailViewerProps={thumbnailViewerProps}
       urdfContentVersion={urdfContentVersion}
+      nativeDraftRecovery={
+        nativeRecoveryDraft
+          ? {
+              label: nativeRecoveryDraft.label,
+              format: nativeRecoveryDraft.format,
+              savedAt: nativeRecoveryDraft.savedAt,
+              onRecover: recoverNativeRobot,
+              onDiscard: discardNativeRobotDraft,
+            }
+          : undefined
+      }
       FolderUploadScreen={CoreFolderUploadScreen}
     />
   );

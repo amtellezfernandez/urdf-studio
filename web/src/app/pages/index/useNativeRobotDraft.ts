@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
+import { toast } from "sonner";
+import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
+
+const DATABASE_NAME = "urdfstudio-native-drafts";
+const STORE_NAME = "latest";
+const DRAFT_KEY = "source";
+const POSE_KEY = "urdfstudio-native-draft-pose";
+
+type StoredNativeDraft = {
+  format: NativeRobotSource["format"];
+  primaryPath: string;
+  label: string;
+  url?: string;
+  files: Array<{ path: string; blob: Blob }>;
+  jointValues?: Record<string, number>;
+  draftId?: string;
+  savedAt: string;
+};
+
+const openDatabase = (): Promise<IDBDatabase | null> => {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const request = indexedDB.open(DATABASE_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+  });
+};
+
+const readDraft = async (): Promise<StoredNativeDraft | null> => {
+  const database = await openDatabase();
+  if (!database) return null;
+  const draft = await new Promise<StoredNativeDraft | null>((resolve) => {
+    const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(DRAFT_KEY);
+    request.onsuccess = () => resolve(request.result ?? null);
+    request.onerror = () => resolve(null);
+  });
+  database.close();
+  return draft;
+};
+
+const writeDraft = async (
+  source: NativeRobotSource,
+  draftId: string,
+): Promise<void> => {
+  const database = await openDatabase();
+  if (!database) return;
+  const files = source.files.map((file) => ({ path: file.webkitRelativePath || file.name, blob: file }));
+  const draft: StoredNativeDraft = {
+    format: source.format,
+    primaryPath: source.primaryPath,
+    label: source.label,
+    url: source.url,
+    files,
+    jointValues: source.jointValues,
+    draftId,
+    savedAt: new Date().toISOString(),
+  };
+  await new Promise<void>((resolve) => {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    transaction.objectStore(STORE_NAME).put(draft, DRAFT_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+  });
+  database.close();
+};
+
+const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
+  format: draft.format,
+  primaryPath: draft.primaryPath,
+  label: draft.label,
+  url: draft.url,
+  jointValues: draft.jointValues,
+  files: draft.files.map(({ path, blob }) => {
+    const file = new File([blob], path.split("/").pop() || "asset", { type: blob.type });
+    Object.defineProperty(file, "webkitRelativePath", { value: path });
+    return file;
+  }),
+});
+
+const clearDraft = async (): Promise<void> => {
+  const database = await openDatabase();
+  if (!database) return;
+  await new Promise<void>((resolve) => {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    transaction.objectStore(STORE_NAME).delete(DRAFT_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => resolve();
+  });
+  database.close();
+};
+
+type UseNativeRobotDraftParams = {
+  hasEnteredWorkspace: boolean;
+  nativeRobotSource: NativeRobotSource | null;
+  setHasWorldOnlyContent: (value: boolean) => void;
+  setNativeRobotSource: (source: NativeRobotSource | null) => void;
+};
+
+export const useNativeRobotDraft = ({
+  hasEnteredWorkspace,
+  nativeRobotSource,
+  setHasWorldOnlyContent,
+  setNativeRobotSource,
+}: UseNativeRobotDraftParams) => {
+  const promptShownRef = useRef(false);
+  const [recoveryDraft, setRecoveryDraft] = useState<StoredNativeDraft | null>(null);
+
+  useEffect(() => {
+    if (hasEnteredWorkspace || nativeRobotSource || promptShownRef.current) return;
+    promptShownRef.current = true;
+    void readDraft().then((draft) => {
+      if (!draft || hasEnteredWorkspace) return;
+      setRecoveryDraft(draft);
+    });
+  }, [hasEnteredWorkspace, nativeRobotSource, setHasWorldOnlyContent, setNativeRobotSource]);
+
+  useEffect(() => {
+    if (!hasEnteredWorkspace) return;
+    setRecoveryDraft(null);
+  }, [hasEnteredWorkspace]);
+
+  useEffect(() => {
+    if (!nativeRobotSource || nativeRobotSource.format !== "USD") return;
+    const draftId = crypto.randomUUID();
+    void writeDraft(nativeRobotSource, draftId);
+    return useNativeRobotStructureStore.subscribe((state, previous) => {
+      if (!state.structure || state.jointValues === previous.jointValues) return;
+      try {
+        localStorage.setItem(POSE_KEY, JSON.stringify({ draftId, values: state.jointValues }));
+      } catch {
+        toast.error("Browser storage could not save the USD pose.");
+      }
+    });
+  }, [nativeRobotSource]);
+
+  const recoverNativeRobot = useCallback(() => {
+    if (!recoveryDraft) return;
+    const source = toSource(recoveryDraft);
+    try {
+      const pose = JSON.parse(localStorage.getItem(POSE_KEY) ?? "null");
+      if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId) source.jointValues = pose.values;
+    } catch { /* Older drafts carry the pose in IndexedDB. */ }
+    setNativeRobotSource(source);
+    setHasWorldOnlyContent(true);
+    setRecoveryDraft(null);
+    toast.success("Recovered native USD preview");
+  }, [recoveryDraft, setHasWorldOnlyContent, setNativeRobotSource]);
+
+  const discardNativeRobotDraft = useCallback(() => {
+    setRecoveryDraft(null);
+    void clearDraft();
+  }, []);
+
+  return {
+    discardNativeRobotDraft,
+    recoverNativeRobot,
+    recoveryDraft: recoveryDraft
+      ? { label: recoveryDraft.label, savedAt: recoveryDraft.savedAt, format: recoveryDraft.format }
+      : null,
+  };
+};

@@ -44,7 +44,12 @@ const normalizeRemoteSourceUrl = (value: string): string =>
 const detectNativeRobot = async (
   files: File[]
 ): Promise<{ format: NativeRobotFormat; primaryPath: string } | null> => {
-  const usd = files.find((file) => /\.(usd|usda|usdc|usdz)$/i.test(file.name));
+  // Each exported pose adds ".pose" to the name of its source layer.
+  // Prefer the outermost export when its source layers are in the same folder.
+  const poseLayers = files.filter((file) => /\.pose\.usda$/i.test(file.name));
+  const poseSources = new Set(poseLayers.map((file) => filePath(file).replace(/\.pose\.usda$/i, ".usda")));
+  const usd = poseLayers.find((file) => !poseSources.has(filePath(file)))
+    ?? files.find((file) => /\.(usd|usda|usdc|usdz)$/i.test(file.name));
   if (usd) return { format: "USD", primaryPath: filePath(usd) };
   const xmlFiles = files.filter((file) => /\.(xml|mjcf)$/i.test(file.name));
   for (const file of xmlFiles) {

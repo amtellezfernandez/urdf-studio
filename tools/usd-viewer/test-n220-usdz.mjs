@@ -78,6 +78,25 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   const bendError = error(relativeElbow(saved), relativeElbow(edited));
   assert.ok(bendError < tolerance, `Elbow shifted relative to shoulder by ${bendError}`);
 
+  await page.getByText("joint_3", { exact: true }).first().click();
+  await page.getByRole("slider", { name: "Move joint_3" }).press("PageUp");
+  const shoulderOnly = edited;
+  await expect.poll(async () => {
+    edited = await frame.evaluate(readPose);
+    return edited ? error(shoulderOnly.elbow, edited.elbow) : 0;
+  }).toBeGreaterThan(0.01);
+  assert.ok(error(shoulderOnly.shoulder, edited.shoulder) < tolerance);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Recover", exact: true }).click();
+  const recoveredViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
+  const recoveredFrame = await recoveredViewer.contentFrame();
+  await expect.poll(async () => {
+    const pose = await recoveredFrame.evaluate(readPose);
+    return pose ? Math.max(error(edited.shoulder, pose.shoulder), error(edited.elbow, pose.elbow)) : Infinity;
+  }, { timeout: 45000, message: "Recover both edited world transforms after reload" }).toBeLessThan(tolerance);
+
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export USDZ", exact: true }).click();
   const packageFile = await download;
