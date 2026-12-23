@@ -99,7 +99,12 @@ function timeHydraUpdate(label, callback) {
 }
 
 async function getMaterialXModule() {
-  materialXModulePromise ??= import('@needle-tools/materialx').then(module => ({
+  // MaterialX is an optional renderer extension. Keep it out of Vite's static
+  // dependency graph so the core USD viewer still loads when the extension is
+  // not installed; createMaterialXMaterial already treats this as a recoverable
+  // material failure.
+  const optionalMaterialXPackage = '@needle-tools/materialx';
+  materialXModulePromise ??= import(/* @vite-ignore */ optionalMaterialXPackage).then(module => ({
     MaterialX: module.Experimental_API,
     MaterialXMaterial: module.MaterialXMaterial,
     MaterialXEnvironment: module.MaterialXEnvironment,

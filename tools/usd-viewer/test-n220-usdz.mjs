@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { expect } from "playwright/test";
+import { Matrix4 } from "three";
+
+const fixture = new URL("./fixtures/n-220-27-posed.usdz.gz", import.meta.url);
+const tolerance = 1e-4;
+
+// Runs in the viewer frame. Each link has one visible instance in this fixture.
+// Instance matrices alone omit the transform applied by the pose controls.
+function readPose() {
+  const pose = {};
+  window.usdRoot?.traverse(object => {
+    if (!object.isInstancedMesh || !object.visible || object.count !== 1) return;
+    for (const [joint, link] of [["shoulder", "link_2"], ["elbow", "link_3"]]) {
+      if (object.userData.usdPath !== `/n_220_27/${link}/visuals/proto_mesh_id0`) continue;
+      const matrix = object.matrix.clone();
+      object.getMatrixAt(0, matrix);
+      pose[joint] = matrix.premultiply(object.matrixWorld).toArray();
+    }
+  });
+  return pose.shoulder && pose.elbow ? pose : null;
+}
+
+function relativeElbow({ shoulder, elbow }) {
+  return new Matrix4().fromArray(shoulder).invert().multiply(new Matrix4().fromArray(elbow)).elements;
+}
+
+function error(a, b) {
+  return Math.max(...a.map((value, i) => Math.abs(value - b[i])));
+}
+
+async function openPackage(browser, directory) {
+  // newPage creates an isolated context, including a fresh recovery store.
+  const page = await browser.newPage({ ignoreHTTPSErrors: true });
+  await page.addInitScript(() => localStorage.setItem("urdf-studio-optional-runtime-onboarding-v1", "seen"));
+  await page.goto(process.env.STUDIO_URL ?? "http://127.0.0.1:5173");
+  await page.getByLabel("Select robot simulation files folder").setInputFiles(directory);
+  await page.getByRole("button", { name: "Load Setup" }).click();
+  const iframe = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
+  const frame = await iframe.contentFrame();
+  const ready = await frame.waitForFunction(readPose, null, { timeout: 45000 });
+  return { page, frame, pose: await ready.jsonValue() };
+}
+
+test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ export", async t => {
+  const root = await mkdtemp(join(tmpdir(), "studio-n220-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = join(root, "first");
+  const second = join(root, "second");
+  await mkdir(first);
+  await mkdir(second);
+  await writeFile(join(first, "n-220-27.usdz"), gunzipSync(await readFile(fixture)));
+
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME_PATH,
+    args: ["--enable-unsafe-swiftshader"],
+  });
+  t.after(() => browser.close());
+  const { page, frame, pose: saved } = await openPackage(browser, first);
+  await page.getByText("joint_2", { exact: true }).first().click();
+  const slider = page.getByRole("slider", { name: "Move joint_2" });
+  await slider.focus();
+  await slider.press("PageDown");
+
+  let edited;
+  await expect.poll(async () => {
+    edited = await frame.evaluate(readPose);
+    return edited ? error(saved.shoulder, edited.shoulder) : 0;
+  }, { message: "The shoulder control must move the rendered link" }).toBeGreaterThan(0.01);
+
+  assert.ok(error(saved.elbow, edited.elbow) > 0.01, "Elbow stayed behind the moving shoulder");
+  const bendError = error(relativeElbow(saved), relativeElbow(edited));
+  assert.ok(bendError < tolerance, `Elbow shifted relative to shoulder by ${bendError}`);
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export USDZ", exact: true }).click();
+  const packageFile = await download;
+  assert.match(packageFile.suggestedFilename(), /\.usdz$/i);
+  await packageFile.saveAs(join(second, "second.usdz"));
+  await page.close();
+
+  const { pose: reopened } = await openPackage(browser, second);
+  for (const joint of ["shoulder", "elbow"]) {
+    const delta = error(edited[joint], reopened[joint]);
+    assert.ok(delta < tolerance, `${joint} world transform changed by ${delta} after reopen`);
+    t.diagnostic(`${joint} maximum world-transform error: ${delta}`);
+  }
+  t.diagnostic(`Elbow transform error relative to shoulder: ${bendError}`);
+});

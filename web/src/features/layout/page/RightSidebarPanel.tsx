@@ -17,6 +17,8 @@ import type {
   AssemblySubstitutionSession,
 } from "@/features/assembly/workspace/assemblyWorkspaceTypes";
 import { SidebarDock } from "@/features/layout/page/SidebarDock";
+import { NativeRobotSidebar } from "@/features/layout/page/NativeRobotSidebar";
+import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
 import { getWorkspaceModeUiPolicy } from "@/features/layout/page/workspaceModeUi";
 import type { InertialDensityPresetId } from "@/features/urdf/inertia/inertialSynthesisParams";
 
@@ -88,6 +90,7 @@ type RightSidebarPanelProps = {
   voxelDerivedInertialLinks?: string[];
   onRightSidebarResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onToggleCollapse: () => void;
+  nativeRobotSource?: NativeRobotSource | null;
 };
 
 const RightSidebarPanelBase = ({
@@ -145,6 +148,7 @@ const RightSidebarPanelBase = ({
   voxelDerivedInertialLinks,
   onRightSidebarResizeStart,
   onToggleCollapse,
+  nativeRobotSource = null,
 }: RightSidebarPanelProps) => {
   const workspaceModeUi = getWorkspaceModeUiPolicy(workspaceMode);
 
@@ -158,6 +162,18 @@ const RightSidebarPanelBase = ({
         isRightSidebarCollapsed={isRightSidebarCollapsed}
         onToggleCollapse={onToggleCollapse}
         onRightSidebarResizeStart={onRightSidebarResizeStart}
+      />
+    );
+  }
+
+  if (nativeRobotSource?.format === "USD") {
+    return (
+      <NativeRobotSidebar
+        source={nativeRobotSource}
+        width={rightSidebarWidth}
+        isCollapsed={isRightSidebarCollapsed}
+        onToggleCollapse={onToggleCollapse}
+        onResizeStart={onRightSidebarResizeStart}
       />
     );
   }
