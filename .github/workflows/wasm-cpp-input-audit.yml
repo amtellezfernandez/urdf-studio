@@ -1,0 +1,24 @@
+name: WASM C++ input audit
+on:
+  push:
+    branches: [maintenance/wasm-cpp-input-audit]
+permissions:
+  contents: read
+jobs:
+  inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Identify immutable compiler and archive inputs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          docker pull --platform linux/amd64 emscripten/emsdk:3.1.55
+          docker image inspect --format '{{index .RepoDigests 0}}' emscripten/emsdk:3.1.55
+          docker run --rm --platform linux/amd64 emscripten/emsdk:3.1.55 bash -c 'emcc --version; cmake --version; python3 --version; ninja --version || true'
+          curl --fail --location --retry 3 https://archives.boost.io/release/1.82.0/source/boost_1_82_0.zip -o boost.zip
+          sha256sum boost.zip
+          curl --fail --location --retry 3 https://github.com/sdunkel/wasmtbb/archive/dd250b664e918ea6490ce5c68695953514e1f188.zip -o wasmtbb.zip
+          sha256sum wasmtbb.zip
+          curl --fail --location --retry 3 https://github.com/PixarAnimationStudios/OpenSubdiv/archive/7d0ab5530feef693ac0a920585b5c663b80773b3.zip -o opensubdiv.zip
+          sha256sum opensubdiv.zip
