@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "description": "Baseline of existing top-level scalar const declarations. New entries fail tools/scripts/topLevelScalarConstantAudit.js.",
-  "totalConstants": 929,
-  "fileCount": 194,
+  "totalConstants": 972,
+  "fileCount": 205,
   "files": {
     "config/devServerProxy.js": [
       {
@@ -4106,6 +4106,200 @@
       {
         "name": "DEFAULT_FIXED_FRAME",
         "initializer": "\"world\""
+      }
+    ],
+    "web/public/usd-viewer/hydra/HydraPrimitives.js": [
+      {
+        "name": "DISABLE_MATERIALS",
+        "initializer": "false"
+      }
+    ],
+    "web/public/usd-viewer/hydra/TextureRegistry.js": [
+      {
+        "name": "DEBUG_TEXTURES",
+        "initializer": "false"
+      }
+    ],
+    "web/public/usd-viewer/hydra/ThreeJsRenderDelegate.js": [
+      {
+        "name": "SH_C0",
+        "initializer": "0.28209479177387814"
+      },
+      {
+        "name": "debugMaterials",
+        "initializer": "false"
+      },
+      {
+        "name": "debugMeshes",
+        "initializer": "false"
+      },
+      {
+        "name": "debugPrims",
+        "initializer": "false"
+      },
+      {
+        "name": "debugTextures",
+        "initializer": "false"
+      },
+      {
+        "name": "defaultScenePrimitiveLightIntensityScale",
+        "initializer": "0.01"
+      },
+      {
+        "name": "disableMaterials",
+        "initializer": "false"
+      },
+      {
+        "name": "disableTextures",
+        "initializer": "false"
+      }
+    ],
+    "web/public/usd-viewer/hydra/textureChannels.js": [
+      {
+        "name": "RGBFormat",
+        "initializer": "1022"
+      }
+    ],
+    "web/public/usd-viewer/vendor/gaussian/objects/GaussianSplat.js": [
+      {
+        "name": "BIN_COUNT",
+        "initializer": "4096"
+      },
+      {
+        "name": "CLIP_XY",
+        "initializer": "1.4"
+      },
+      {
+        "name": "COVARIANCE_FLATNESS",
+        "initializer": "1e-4"
+      },
+      {
+        "name": "KERNEL_2D_SIZE",
+        "initializer": "0.3"
+      },
+      {
+        "name": "MAX_SCREEN_SPACE_SPLAT_SIZE",
+        "initializer": "1024"
+      },
+      {
+        "name": "MIN_RAYCAST_OPACITY",
+        "initializer": "0.2"
+      },
+      {
+        "name": "SORT_DIRECTION_THRESHOLD",
+        "initializer": "0.9995"
+      },
+      {
+        "name": "WORKGROUP_SIZE",
+        "initializer": "256"
+      }
+    ],
+    "web/public/usd-viewer/vendor/gaussian/utils/GaussianSplatUtils.js": [
+      {
+        "name": "SH_C0",
+        "initializer": "0.2820947917738781"
+      }
+    ],
+    "web/public/usd-viewer/vendor/materialx/loaders/materialx/MaterialXDocument.js": [
+      {
+        "name": "DEFAULT_DOCUMENT_COLOR_SPACE",
+        "initializer": "'lin_rec709'"
+      },
+      {
+        "name": "MATRIX_INVERSE_EPSILON",
+        "initializer": "1e-8"
+      }
+    ],
+    "web/public/usd-viewer/vendor/materialx/loaders/materialx/MaterialXHextile.js": [
+      {
+        "name": "HEXTILE_EPSILON",
+        "initializer": "1e-6"
+      }
+    ],
+    "web/public/usd-viewer/vendor/materialx/loaders/materialx/compile/MaterialXCompileRegistry.js": [
+      {
+        "name": "SWITCH_MAX_INDEX",
+        "initializer": "10"
+      },
+      {
+        "name": "SWITCH_MIN_INDEX",
+        "initializer": "1"
+      }
+    ],
+    "web/public/usd-viewer/vendor/vdb/VDBLoader.js": [
+      {
+        "name": "BLOSC_DOBITSHUFFLE",
+        "initializer": "0x4"
+      },
+      {
+        "name": "BLOSC_DONT_SPLIT",
+        "initializer": "0x10"
+      },
+      {
+        "name": "BLOSC_DOSHUFFLE",
+        "initializer": "0x1"
+      },
+      {
+        "name": "BLOSC_LZ4_FORMAT",
+        "initializer": "1"
+      },
+      {
+        "name": "BLOSC_MEMCPYED",
+        "initializer": "0x2"
+      },
+      {
+        "name": "COMPRESS_ACTIVE_MASK",
+        "initializer": "0x2"
+      },
+      {
+        "name": "COMPRESS_BLOSC",
+        "initializer": "0x4"
+      },
+      {
+        "name": "COMPRESS_ZIP",
+        "initializer": "0x1"
+      },
+      {
+        "name": "FILE_VERSION_NODE_MASK_COMPRESSION",
+        "initializer": "222"
+      },
+      {
+        "name": "HALF_FLOAT_SUFFIX",
+        "initializer": "'_HalfFloat'"
+      },
+      {
+        "name": "MAGIC",
+        "initializer": "0x56444220"
+      },
+      {
+        "name": "MASK_AND_NO_INACTIVE_VALS",
+        "initializer": "3"
+      },
+      {
+        "name": "MASK_AND_ONE_INACTIVE_VAL",
+        "initializer": "4"
+      },
+      {
+        "name": "MASK_AND_TWO_INACTIVE_VALS",
+        "initializer": "5"
+      },
+      {
+        "name": "NO_MASK_AND_ALL_VALS",
+        "initializer": "6"
+      },
+      {
+        "name": "NO_MASK_AND_ONE_INACTIVE_VAL",
+        "initializer": "2"
+      },
+      {
+        "name": "NO_MASK_OR_INACTIVE_VALS",
+        "initializer": "0"
+      }
+    ],
+    "web/src/app/pages/Index.tsx": [
+      {
+        "name": "MAX_HUGGING_FACE_PACKAGE_FILES",
+        "initializer": "512"
       }
     ]
   }

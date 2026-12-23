@@ -13,7 +13,7 @@
     "prebuild:demo": "node tools/scripts/vendor-materialx.mjs",
     "build:demo": "vite build --mode demo --config config/vite.config.ts",
     "lint": "eslint --config config/eslint.config.js .",
-    "pretest": "node --test tools/scripts/vendor-materialx.test.mjs",
+    "pretest": "node --test tools/scripts/vendor-materialx.test.mjs tools/scripts/package-surface-check.test.mjs tools/scripts/topLevelScalarConstantAudit.test.mjs",
     "test": "vitest run --config config/vite.config.ts",
     "typecheck": "tsc -b --pretty false config/tsconfig.json",
     "dead-code": "node tools/scripts/dead-code-check.js",

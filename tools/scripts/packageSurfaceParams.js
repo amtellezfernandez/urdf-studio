@@ -2,7 +2,19 @@ export const PACKAGE_SURFACE_CHECK = {
   npmCommand: "npm",
   npmPackDryRunArgs: ["pack", "--dry-run", "--json"],
   npmignorePath: ".npmignore",
-  maxEntryCount: 1500,
+  maxOwnedEntryCount: 1500,
+  // Only pinned, licensed, content-verified distributions receive separate budgets.
+  vendorBundles: [
+    {
+      root: "web/public/mujoco/modules/three/",
+      packageName: "three",
+      version: "0.150.1",
+      licenseFile: "LICENSE",
+      maxEntryCount: 1000,
+      maxUnpackedBytes: 32 * 1024 * 1024,
+      treeSha256: "2311189bd9c645b6a650f4db531059e95da4c6cb1e55f667f7fe8cc4d70264be",
+    },
+  ],
   maxPackedBytes: 60 * 1024 * 1024,
   maxUnpackedBytes: 120 * 1024 * 1024,
   blockedPathPrefixes: [
@@ -22,6 +34,7 @@ export const PACKAGE_SURFACE_CHECK = {
     ".i-love-urdf/",
     "node_modules/",
     "web/node_modules/",
+    "web/public/usd-viewer/vendor/materialx/npm/",
     "dist/",
     "web/dist/",
     "amd-hackathon/",
@@ -30,8 +43,8 @@ export const PACKAGE_SURFACE_CHECK = {
     "vggt/",
   ],
   blockedPathPatterns: [
-    /^\.env($|\.)/,
-    /^\.npmrc$/,
+    /(^|\/)\.env($|\.)/,
+    /(^|\/)\.npmrc$/,
     /^\.venv(?:-[^/]+)?\//,
     /^\.urdf-studio-(config|version-check|embodiment-registry)\.json$/,
     /(^|\/)__pycache__\//,

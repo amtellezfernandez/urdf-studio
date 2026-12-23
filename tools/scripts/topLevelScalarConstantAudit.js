@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { PACKAGE_SURFACE_CHECK } from "./packageSurfaceParams.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,7 +26,10 @@ const AUDIT_PARAMS = {
     "third_party",
   ],
   // Generated npm assets are third-party source, not repo-owned declarations.
-  ignoredRelativeDirectories: ["web/public/usd-viewer/vendor/materialx/npm"],
+  ignoredRelativeDirectories: [
+    "web/public/usd-viewer/vendor/materialx/npm",
+    ...PACKAGE_SURFACE_CHECK.vendorBundles.map(bundle => bundle.root.replace(/\/$/, "")),
+  ],
   sourceExtensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
   schemaVersion: 1,
   sourceLineNumberOffset: 1,
