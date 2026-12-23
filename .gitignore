@@ -85,5 +85,12 @@ web/public/world-layouts/hk-cargo-port-splat-only.world-layout.json
 .urdf-studio-world-registry.json
 third_party/genie_sim/
 
-# Generated MaterialX npm assets (copied during install/build)
+# Generated viewer npm assets (copied during install/build)
 /web/public/usd-viewer/vendor/materialx/npm/
+/web/public/mujoco/modules/three/
+/web/public/usd-viewer/vendor/three/
+/web/public/usd-viewer/vendor/fflate/
+/web/public/mujoco/modules/three.tmp-*/
+/web/public/usd-viewer/vendor/three.tmp-*/
+/web/public/usd-viewer/vendor/fflate.tmp-*/
+/web/public/usd-viewer/vendor/materialx/npm.tmp-*/
