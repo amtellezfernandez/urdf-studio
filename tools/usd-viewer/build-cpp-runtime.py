@@ -97,6 +97,9 @@ def compile_mujoco():
     # does not locate a separate library in the cross-compilation sysroot.
     replace(WORK / "deps/ccd/src/CMakeLists.txt", "if(NOT WIN32)\n  find_library(LIBM_LIBRARY NAMES m)", "if(NOT WIN32 AND NOT EMSCRIPTEN)\n  find_library(LIBM_LIBRARY NAMES m)")
     replace(source / "CMakeLists.txt", "add_library(mujoco SHARED", "add_library(mujoco STATIC")
+    # The native SDK install exports are invalid for a private static WASM
+    # link and are not part of this build's outputs.
+    replace(source / "CMakeLists.txt", "if(NOT (APPLE AND MUJOCO_BUILD_MACOS_FRAMEWORKS))", "if(NOT EMSCRIPTEN AND NOT (APPLE AND MUJOCO_BUILD_MACOS_FRAMEWORKS))")
     replace(source / "plugin/elasticity/CMakeLists.txt", "add_library(elasticity SHARED)", "add_library(elasticity STATIC)")
     # Upstream source predates the pinned compiler; retain warnings but avoid
     # promoting newly introduced Clang warnings to hard errors.
