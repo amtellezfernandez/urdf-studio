@@ -20,6 +20,7 @@ export type CollaborationInviteAction =
 export type TopNavBarProps = {
   workspaceMode: WorkspaceMode;
   onWorkspaceModeChange: (mode: WorkspaceMode) => void;
+  onConvertNativeUsdToUrdf?: () => void;
   onGoHome?: () => void;
   onExportAssemblyUrdf?: () => void;
   showMenus: boolean;

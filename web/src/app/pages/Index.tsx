@@ -154,7 +154,8 @@ const loadPinnedHuggingFaceUsdPackage = async (sourceUrl: string): Promise<Nativ
   if (knownBytes > MAX_HUGGING_FACE_PACKAGE_BYTES) {
     throw new Error("Hugging Face package is too large (limit 512 MB).");
   }
-  if (!packageFiles.some((entry) => entry.path.endsWith(`/${primaryPath}`))) {
+  const primaryEntry = packageFiles.find((entry) => entry.path === parts.slice(5).join("/"));
+  if (!primaryEntry) {
     throw new Error("The pinned Hugging Face package does not contain the selected USD file.");
   }
   let downloadedBytes = 0;
@@ -179,7 +180,7 @@ const loadPinnedHuggingFaceUsdPackage = async (sourceUrl: string): Promise<Nativ
   return {
     format: "USD",
     files,
-    primaryPath,
+    primaryPath: primaryEntry.path.startsWith(rootPath + "/") ? primaryEntry.path.slice(rootPath.length + 1) : primaryEntry.path,
     label: primaryPath,
   };
 };
@@ -699,6 +700,26 @@ const Index = () => {
     setHasWorldOnlyContent(true);
     toast.success("OpenUSD preview opened. Source revision and provenance are preserved.");
   }, [handleImportWorldLayoutFromEntry]);
+  const handleConvertNativeUsdToUrdf = useCallback(async () => {
+    if (nativeRobotSource?.format !== "USD") return;
+    try {
+      const form = new FormData();
+      form.append("primary_path", nativeRobotSource.primaryPath);
+      for (const file of nativeRobotSource.files) form.append("files", file, file.webkitRelativePath || file.name);
+      const imported = nativeRobotSource.url?.match(/\/usd\/imports\/([a-zA-Z0-9-]+)\/source\//);
+      const endpoint = imported ? `/usd/imports/${imported[1]}/convert-urdf` : "/usd/convert-urdf";
+      const response = await fetch(API_BASE_URL + endpoint, { method: "POST", body: imported ? undefined : form });
+      const result = await response.json();
+      if (!response.ok || !result.urdf) throw new Error(result.detail || "USD conversion failed.");
+      loadUrdfText(result.urdf, { filename: nativeRobotSource.label.replace(/\.[^.]+$/, "") + ".urdf" });
+      setNativeRobotSource(null);
+      setHasWorldOnlyContent(false);
+      setShowUrdfEditor(true);
+      toast.info("Opened editable URDF kinematics. Geometry and inertia are omitted.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "USD conversion failed.");
+    }
+  }, [nativeRobotSource, loadUrdfText]);
   const { workspaceTransfer } = useWorkspaceTransferLauncher({
     activeUrdfPath,
     attachedIluSessionId,
@@ -1734,6 +1755,7 @@ const Index = () => {
     onInertiaReliabilityChange: setInertiaReliability,
     thumbnailMode,
     nativeRobotSource,
+    onConvertNativeUsdToUrdf: handleConvertNativeUsdToUrdf,
     onDuplicateAssemblyRobot: handleDuplicateAssemblyRobot,
     rightSidebarCollapsed: isRightSidebarCollapsed,
     onJointLimitsChange: handleJointLimitsChange,
