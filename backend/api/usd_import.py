@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
+from backend.services.usd_to_urdf import convert_usd_to_urdf
 from backend.services.usd_pose_layer import export_pose_layer, write_pose_package
 from pydantic import BaseModel, Field
 
@@ -78,6 +79,23 @@ async def uploaded_usd_package(primary_path: str, files: list[UploadFile]):
         yield primary_file, root
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+async def _convert_source(primary: Path) -> dict[str, Any]:
+    try:
+        return await run_in_threadpool(convert_usd_to_urdf, primary)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/convert-urdf")
+async def convert_uploaded_robot(
+    primary_path: str = Form(...),
+    files: list[UploadFile] = File(...),
+    _access: None = Depends(require_simulator_operator_access_async),
+) -> dict[str, Any]:
+    async with uploaded_usd_package(primary_path, files) as (primary, _root):
+        return await _convert_source(primary)
 
 
 def _export_pose(primary: Path, root: Path, values: dict[str, float], output: str):
@@ -244,6 +262,14 @@ async def get_imported_world(import_id: str, _access: None = Depends(require_sim
     if record is None:
         raise HTTPException(status_code=404, detail="OpenUSD import has expired or does not exist.")
     return JSONResponse(content=json.loads(record.world_path.read_text(encoding="utf-8")))
+
+
+@router.post("/imports/{import_id}/convert-urdf")
+async def convert_imported_robot(import_id: str, _access: None = Depends(require_simulator_operator_access_async)):
+    record = _IMPORTS.get(import_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="OpenUSD import has expired or does not exist.")
+    return await _convert_source(record.source_path)
 
 
 @router.post("/imports/{import_id}/pose-layer", response_class=PlainTextResponse)
