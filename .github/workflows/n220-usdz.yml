@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   roundtrip:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       URDF_API_PORT: "18000"
