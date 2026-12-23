@@ -1,0 +1,80 @@
+name: N-220-27 USDZ regression
+
+on:
+  pull_request:
+    paths:
+      - "web/public/usd-viewer/**"
+      - "web/src/features/layout/**"
+      - "web/src/app/pages/**"
+      - "backend/api/usd_import.py"
+      - "backend/services/usd*.py"
+      - "backend/services/world_usd_interchange.py"
+      - "tools/usd-viewer/**"
+      - "tools/scripts/setupParams/backendPythonCore.js"
+      - "config/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/n220-usdz.yml"
+  push:
+    branches: [urdf-studio-main, main]
+    paths:
+      - "web/public/usd-viewer/**"
+      - "web/src/features/layout/**"
+      - "web/src/app/pages/**"
+      - "backend/api/usd_import.py"
+      - "backend/services/usd*.py"
+      - "backend/services/world_usd_interchange.py"
+      - "tools/usd-viewer/**"
+      - "tools/scripts/setupParams/backendPythonCore.js"
+      - "config/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/n220-usdz.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n220-usdz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      URDF_API_PORT: "18000"
+      URDF_WEB_PORT: "15173"
+      STUDIO_URL: http://127.0.0.1:15173
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20.19.6
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - name: Install Studio backend dependencies
+        run: |
+          node --input-type=module -e '
+            import { BACKEND_PYTHON_CORE_SETUP } from "./tools/scripts/setupParams/backendPythonCore.js";
+            console.log(BACKEND_PYTHON_CORE_SETUP.dependencies.join("\n"));
+          ' | python -m pip install -r /dev/stdin
+      - run: npx playwright install --with-deps chromium
+      - name: Start Studio and verify the second USDZ export
+        shell: bash
+        run: |
+          python -m backend.server > "$RUNNER_TEMP/n220-api.log" 2>&1 &
+          api_pid=$!
+          ./node_modules/.bin/vite --config config/vite.config.ts --host 127.0.0.1 --strictPort > "$RUNNER_TEMP/n220-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "http://127.0.0.1:$URDF_API_PORT/version" >/dev/null
+          curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "$STUDIO_URL/" >/dev/null
+          npm run test:usd:n220
+      - name: Show Studio logs on failure
+        if: failure()
+        run: tail -n 150 "$RUNNER_TEMP"/n220-*.log || true
