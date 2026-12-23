@@ -8,9 +8,12 @@
     "predev": "node tools/scripts/ensure-node-dependencies.js && node tools/scripts/vendor-materialx.mjs",
     "dev": "vite --config config/vite.config.ts",
     "build": "vite build --config config/vite.config.ts",
+    "prebuild:dev": "node tools/scripts/vendor-materialx.mjs",
     "build:dev": "vite build --mode development --config config/vite.config.ts",
+    "prebuild:demo": "node tools/scripts/vendor-materialx.mjs",
     "build:demo": "vite build --mode demo --config config/vite.config.ts",
     "lint": "eslint --config config/eslint.config.js .",
+    "pretest": "node --test tools/scripts/vendor-materialx.test.mjs",
     "test": "vitest run --config config/vite.config.ts",
     "typecheck": "tsc -b --pretty false config/tsconfig.json",
     "dead-code": "node tools/scripts/dead-code-check.js",
@@ -64,6 +67,7 @@
     "urdf-studio": "./tools/scripts/cli.js"
   },
   "dependencies": {
+    "@needle-tools/materialx": "1.9.0",
     "@radix-ui/react-checkbox": "^1.3.2",
     "@radix-ui/react-collapsible": "^1.1.11",
     "@radix-ui/react-dialog": "^1.1.14",
@@ -79,7 +83,6 @@
     "@react-three/fiber": "^8.18.0",
     "@sparkjsdev/spark": "^2.1.0",
     "@tanstack/react-query": "^5.83.0",
-    "@needle-tools/materialx": "^1.0.0" ,
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "i-love-urdf": "^1.1.0",

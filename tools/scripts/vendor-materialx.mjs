@@ -1,33 +1,33 @@
-import { promises as fs} from "node:fs";
-import path from "node:path";
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(process.cwd());
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const src = path.resolve(root, 'node_modules/@needle-tools/materialx');
+const dst = path.resolve(root, 'web/public/usd-viewer/vendor/materialx/npm');
 
-const SRC = path.resolve(root, "node_modules/@needle-tools/materialx");
-const DST = path.resolve(root, "web/public/usd-viewer/vendor/materialx/npm");
+// Validate the installed package before replacing the previously generated assets.
+const requiredFiles = [
+  'index.js',
+  'package.json',
+  'bin/JsMaterialXCore.wasm',
+  'bin/JsMaterialXGenShader.wasm',
+  'bin/JsMaterialXGenShader.data.txt',
+];
 
 async function main() {
-  let st;
-  try {
-    st = await fs.stat(SRC);
-  } catch {
-    console.error(`Source not found: ${SRC}\nRun: npm install @needle-tools/materialx`);
-    process.exit(1);
+  for (const file of requiredFiles) {
+    const sourceFile = path.join(src, file);
+    if (!(await fs.stat(sourceFile)).isFile()) {
+      throw new Error(`Missing MaterialX asset: ${sourceFile}`);
+    }
   }
-
-  if (!st || !st.isDirectory()) {
-    console.error(`Source is not a directory: ${SRC}`);
-    process.exit(1);
-  }
-
-  await fs.rm(DST, { recursive: true, force: true });
-  await fs.cp(SRC, DST, { recursive: true, dereference: true});
-  console.log(`Vendored @needle-tools/materialx -> ${DST}`);
+  await fs.rm(dst, { recursive: true, force: true });
+  await fs.cp(src, dst, { recursive: true, dereference: true });
+  console.log(`Vendored @needle-tools/materialx -> ${dst}`);
 }
-  
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+
+main().catch(error => {
+  console.error('Unable to vendor MaterialX; run npm ci first:', error);
+  process.exitCode = 1;
 });
-
-
