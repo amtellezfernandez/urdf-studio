@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { GENERATED_VIEWER_RUNTIME_DIRS } from "./viewerRuntimeParams.js";
 import { VIEWER_ASSETS } from "./viewerAssetParams.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,6 +29,7 @@ const AUDIT_PARAMS = {
   // Generated npm assets are third-party source, not repo-owned declarations.
   ignoredRelativeDirectories: [
     ...VIEWER_ASSETS.map(asset => asset.destination),
+    ...GENERATED_VIEWER_RUNTIME_DIRS,
   ],
   sourceExtensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
   schemaVersion: 1,

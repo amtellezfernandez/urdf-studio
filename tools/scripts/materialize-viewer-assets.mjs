@@ -3,14 +3,16 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { VIEWER_ASSETS } from "./viewerAssetParams.js";
+import { materializeAdapters, materializeRuntimes } from "./materialize-runtime-assets.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const json = async file => JSON.parse(await fs.readFile(file, "utf8"));
 
-export async function treeDigest(directory) {
+export async function treeDigest(directory, ignoredTopLevel = []) {
   const files = [];
   async function walk(current) {
     for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+      if (current === directory && ignoredTopLevel.includes(entry.name)) continue;
       const file = path.join(current, entry.name);
       if (entry.isDirectory()) await walk(file);
       else if (entry.isFile()) files.push(path.relative(directory, file).split(path.sep).join("/"));
@@ -67,7 +69,11 @@ export async function materializeAssets(repo = root, assets = VIEWER_ASSETS) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  materializeAssets().catch(error => {
+  (async () => {
+    await materializeRuntimes(root, { offline: process.argv.includes("--offline") });
+    await materializeAdapters(root, treeDigest);
+    await materializeAssets();
+  })().catch(error => {
     console.error("Unable to materialize viewer assets; run npm ci:", error);
     process.exitCode = 1;
   });

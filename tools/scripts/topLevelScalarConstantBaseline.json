@@ -4160,7 +4160,7 @@
         "initializer": "1022"
       }
     ],
-    "web/public/usd-viewer/vendor/gaussian/objects/GaussianSplat.js": [
+    "viewer-adapters/gaussian/objects/GaussianSplat.js": [
       {
         "name": "BIN_COUNT",
         "initializer": "4096"
@@ -4194,13 +4194,13 @@
         "initializer": "256"
       }
     ],
-    "web/public/usd-viewer/vendor/gaussian/utils/GaussianSplatUtils.js": [
+    "viewer-adapters/gaussian/utils/GaussianSplatUtils.js": [
       {
         "name": "SH_C0",
         "initializer": "0.2820947917738781"
       }
     ],
-    "web/public/usd-viewer/vendor/materialx/loaders/materialx/MaterialXDocument.js": [
+    "viewer-adapters/materialx/loaders/materialx/MaterialXDocument.js": [
       {
         "name": "DEFAULT_DOCUMENT_COLOR_SPACE",
         "initializer": "'lin_rec709'"
@@ -4210,13 +4210,13 @@
         "initializer": "1e-8"
       }
     ],
-    "web/public/usd-viewer/vendor/materialx/loaders/materialx/MaterialXHextile.js": [
+    "viewer-adapters/materialx/loaders/materialx/MaterialXHextile.js": [
       {
         "name": "HEXTILE_EPSILON",
         "initializer": "1e-6"
       }
     ],
-    "web/public/usd-viewer/vendor/materialx/loaders/materialx/compile/MaterialXCompileRegistry.js": [
+    "viewer-adapters/materialx/loaders/materialx/compile/MaterialXCompileRegistry.js": [
       {
         "name": "SWITCH_MAX_INDEX",
         "initializer": "10"
@@ -4226,7 +4226,7 @@
         "initializer": "1"
       }
     ],
-    "web/public/usd-viewer/vendor/vdb/VDBLoader.js": [
+    "viewer-adapters/vdb/VDBLoader.js": [
       {
         "name": "BLOSC_DOBITSHUFFLE",
         "initializer": "0x4"

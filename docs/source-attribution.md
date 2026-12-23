@@ -32,9 +32,34 @@ ignore files. Run `npm ci`, `npm test`, `npm run package:check`, and
 `npm run build` before merging. Existing package size and repo-owned file
 limits are unchanged. Generated assets must not be committed.
 
-Locally modified USD adapters (MaterialX integration, Gaussian splatting,
-VDB) and compiled MuJoCo/OpenUSD WASM runtime artifacts are intentionally
-retained with their source attribution. They are not interchangeable with
-unmodified npm packages. Moving compiled artifacts out of Git requires
-a separate audited, immutable artifact/build pipeline and compatibility
-testing; the npm materializer does not rebuild those binaries.
+## Viewer runtime release and custom implementations
+
+The MuJoCo and OpenUSD runtime files are distributed by the
+[viewer-runtimes-v1 release](https://github.com/amtellezfernandez/urdf-studio/releases/tag/viewer-runtimes-v1).
+They match the six files from Studio revision
+`6097fd9243139b76cccdcb7ba4fc94a671df8c16` byte for byte.
+`tools/scripts/viewerRuntimeParams.js` pins every file's size and SHA-256;
+`npm ci` downloads missing files and verifies them before installation.
+A changed, missing, or truncated release cannot silently enter the build.
+With installed assets, `node tools/scripts/materialize-viewer-assets.mjs --offline`
+verifies and reconstructs the static outputs without contacting the release.
+No WASM files or generated viewer distributions are shipped in the source tarball.
+
+The editable custom MaterialX, Gaussian-splat and VDB implementations are
+in `viewer-adapters/`. Their original notices and provenance manifests are
+preserved, and each complete source tree is content-pinned. The materializer
+copies those sources unchanged into the original browser URLs. In particular,
+the MaterialX and Gaussian upstream revisions recorded in their provenance
+were not retrievable at migration time; do not make a clean install depend
+on them. These snapshots are intentional source inputs, not compiled binaries.
+To change one, review the source diff and license, update the reviewed tree
+digest in the manifest, and run the complete CI including the USDZ regression.
+
+The current release is reproducible as an exact artifact distribution, not
+a proven bit-for-bit build from C++ source. The original source revisions and
+compiler provenance were not recorded for both legacy binaries.
+`tools/usd-viewer/wasm-build-lock.json` pins an OpenUSD source and SDK
+candidate; the candidate build is isolated from released/runtime outputs.
+A future release requires recording the complete toolchain and dependencies,
+independent compiler builds with matching hashes, and passing browser and
+simulator tests before changing the approved artifact manifest.
