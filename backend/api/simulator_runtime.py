@@ -88,7 +88,9 @@ async def export_robot_glb(
             urdf = folder / "robot.urdf"
             urdf.write_text(source_urdf, encoding="utf-8")
             output = folder / "robot.glb"
-            result = await run_in_threadpool(_write_robot_glb_reference, urdf, output, joint_positions=joints)
+            result = await run_in_threadpool(
+                _write_robot_glb_reference, urdf, output, joint_positions=joints, editable_joints=True,
+            )
             if not result:
                 raise ValueError("The robot has no visual geometry.")
             return Response(output.read_bytes(), media_type="model/gltf-binary")

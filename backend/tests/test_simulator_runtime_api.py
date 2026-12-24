@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 import uuid
 from types import SimpleNamespace
 from typing import cast, get_args
@@ -108,6 +113,49 @@ def test_glb_export_rejects_unsafe_or_missing_assets(filename, content) -> None:
             files={"files": (filename if content else "other.stl", content or b"other")},
         ))
     assert response.status_code == 422
+
+
+def test_glb_export_preserves_branched_joint_frames(tmp_path: Path) -> None:
+    import trimesh
+
+    urdf = """<robot name="fork">
+      <link name="root"/>
+      <link name="mount"/>
+      <link name="arm"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <link name="slide"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <link name="tip"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <joint name="extension" type="prismatic">
+        <parent link="root"/><child link="slide"/><axis xyz="0 -1 0"/>
+        <limit lower="0" upper="1" velocity="1" effort="1"/>
+      </joint>
+      <joint name="wrist" type="continuous">
+        <parent link="arm"/><child link="tip"/><origin xyz="0 0 1"/>
+      </joint>
+      <joint name="mounting" type="fixed"><parent link="root"/><child link="mount"/></joint>
+      <joint name="hinge" type="revolute">
+        <parent link="mount"/><child link="arm"/>
+        <origin xyz="1 2 3" rpy="0.4 -0.5 0.6"/><axis xyz="1 2 -3"/>
+        <limit lower="-1" upper="1" velocity="1" effort="1"/>
+      </joint>
+    </robot>"""
+    positions = {"hinge": 0.4, "extension": 0.2, "wrist": -0.3}
+    with _patch_security_settings():
+        response = asyncio.run(_request_json(
+            "POST", "/simulators/blender/export-glb",
+            headers=_operator_headers(),
+            data={"source_urdf": urdf, "joint_values": json.dumps(positions)},
+            files={"files": ("box.stl", trimesh.creation.box().export(file_type="stl"))},
+        ))
+    assert response.status_code == 200, response.text
+    glb = tmp_path / "fork.glb"
+    glb.write_bytes(response.content)
+    expected = tmp_path / "expected.json"
+    expected.write_text(json.dumps({"urdf": urdf, "positions": positions, "follow": ["hinge", "wrist"]}))
+    checker = Path(__file__).resolve().parents[2] / "tools/usd-viewer/check-robot-glb.py"
+    command = [sys.executable]
+    if blender := os.getenv("BLENDER_PATH"):
+        command = [blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python"]
+    subprocess.run([*command, checker, "--", glb, expected], check=True)
 
 
 def _world_package_payload() -> dict:

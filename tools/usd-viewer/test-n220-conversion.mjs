@@ -213,6 +213,7 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   const { link_6: flange, ...otherLinks } = appearance;
   assert.deepEqual(await linkAppearance(text), { ...otherLinks, tool_flange: flange });
   await recoveredPreflight;
+  const urdf = await text.inputValue();
   await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
   await page.getByRole("button", { name: "Close URDF editor" }).click();
   let transforms;
@@ -221,6 +222,10 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
     return transforms && Object.keys(transforms).length;
   }, { timeout: 90000 }).toBe(7);
   const download = page.waitForEvent("download", { timeout: 90000 });
+  const positions = await page.evaluate(async () => {
+    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+    return useJointStore.getState().jointValues;
+  });
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("menuitem", { name: "Export GLB", exact: true }).click();
   const file = await download;
@@ -228,9 +233,10 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   await file.saveAs(glb);
   const expectedPath = join(folder, "expected.json");
   await writeFile(expectedPath, JSON.stringify({
-    transforms, appearance: { ...otherLinks, tool_flange: flange }, pose,
+    transforms, appearance: { ...otherLinks, tool_flange: flange },
+    urdf, positions, follow: ["joint_2", "joint_3"],
   }));
-  const args = ["tools/usd-viewer/check-n220-glb.py", glb, expectedPath];
+  const args = ["tools/usd-viewer/check-robot-glb.py", glb, expectedPath];
   if (process.env.BLENDER_PATH) {
     execFileSync(process.env.BLENDER_PATH, [
       "--background", "--factory-startup", "--python-exit-code", "1", "--python", args[0], "--", ...args.slice(1),
