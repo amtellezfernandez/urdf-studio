@@ -255,6 +255,15 @@ export function init(options = { container: null, hdrPath: null }) {
         }
       }
 
+      function drawUsd(driver, renderInterface) {
+        renderInterface?.beginHydraDraw();
+        try {
+          driver.Draw();
+        } finally {
+          renderInterface?.endHydraDraw();
+        }
+      }
+
       async function loadUsdFile(directory, filename, path, isRootFile = true) {
         currentDisplayFilename = filename;
         ready = false;
@@ -276,7 +285,7 @@ export function init(options = { container: null, hdrPath: null }) {
           driver = await driver;
         }
         window.driver = driver;
-        window.driver.Draw();
+        drawUsd(driver, renderInterface);
 
         let stage = window.driver.GetStage();
         if (stage instanceof Promise) {
@@ -292,7 +301,7 @@ export function init(options = { container: null, hdrPath: null }) {
         // stages without payloads and prevents an apparently successful but
         // empty viewer.
         safeCall(stage, "Load");
-        safeCall(window.driver, "Draw");
+        drawUsd(driver, renderInterface);
         if (stage.GetEndTimeCode) {
           endTimeCode = stage.GetEndTimeCode();
           timeout = 1000 / stage.GetTimeCodesPerSecond();
@@ -504,7 +513,7 @@ export function init(options = { container: null, hdrPath: null }) {
           ready
         ) {
           window.driver.SetTime(time);
-          window.driver.Draw();
+          drawUsd(window.driver, window.renderInterface);
           render();
         }
         requestAnimationFrame(animate.bind(null, timeout, endTimeCode));

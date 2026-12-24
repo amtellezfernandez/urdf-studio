@@ -1,16 +1,35 @@
 {
+  "schemaVersion": 2,
+  "toolchain": {
+    "image": "emscripten/emsdk@sha256:0d9172d4b153a9a1067db4c753f8ec1bcb1542bfe1ca61a3c2d9115080b1963f",
+    "platform": "linux/amd64",
+    "emscriptenVersion": "3.1.55",
+    "emscriptenRevision": "165133b1cc977f0b9a277e42ef809b823157189c",
+    "cmakeVersion": "3.22.1",
+    "pythonVersion": "3.10.12",
+    "sourceDateEpoch": 1737504000
+  },
   "openUsdCandidate": {
     "repository": "https://github.com/needle-tools/OpenUSD.git",
     "revision": "aeb3755fe96a92321b6c7c5887bcdddc860645cc",
-    "emsdkRepository": "https://github.com/emscripten-core/emsdk.git",
-    "emsdkRevision": "7815dcaa5c97ee387e925137a42dd4219e7cec82",
-    "emscriptenVersion": "3.1.55",
-    "buildTarget": "wasm",
-    "buildVariant": "release",
-    "status": "candidate-not-verified-against-legacy-binaries"
+    "archives": [
+      {"url": "https://archives.boost.io/release/1.82.0/source/boost_1_82_0.zip", "sha256": "f7c9e28d242abcd7a2c1b962039fcdd463ca149d1883c3a950bbcc0ce6f7c6d9"},
+      {"url": "https://github.com/sdunkel/wasmtbb/archive/dd250b664e918ea6490ce5c68695953514e1f188.zip", "sha256": "fcb81c122234ab2921b4779cf7860bcc17e9e16ca3190dd73a1a1c8badeeaca0"},
+      {"url": "https://github.com/PixarAnimationStudios/OpenSubdiv/archive/7d0ab5530feef693ac0a920585b5c663b80773b3.zip", "sha256": "2b17fc9465eb365932b56232daba8eb485088a6aaae0825d49c7587a21cfc193"}
+    ],
+    "tint": {"repository": "https://dawn.googlesource.com/tint", "revision": "ad53840f61e1b18a4321efd82fafdc5e07d1853c"}
   },
-  "mujocoLegacy": {
-    "upstream": "https://github.com/zalo/mujoco_wasm",
-    "status": "original-source-revision-and-toolchain-not-recorded"
+  "mujocoCandidate": {
+    "repository": "https://github.com/google-deepmind/mujoco.git",
+    "revision": "36641cdb2c0cf21360a42ddad54f0c460aa94398",
+    "version": "2.3.1",
+    "bindings": {"repository": "https://github.com/zalo/mujoco_wasm.git", "revision": "c570fc8cae8e7d6ce9d3aa91a3421d756671712f"},
+    "dependencies": {
+      "lodepng": {"repository": "https://github.com/lvandeve/lodepng.git", "revision": "b4ed2cd7ecf61d29076169b49199371456d4f90b"},
+      "tinyxml2": {"repository": "https://github.com/leethomason/tinyxml2.git", "revision": "1dee28e51f9175a31955b9791c74c430fe13dc82"},
+      "tinyobjloader": {"repository": "https://github.com/tinyobjloader/tinyobjloader.git", "revision": "1421a10d6ed9742f5b2c1766d22faa6cfbc56248"},
+      "ccd": {"repository": "https://github.com/danfis/libccd.git", "revision": "7931e764a19ef6b21b443376c699bbc9c6d4fba8"},
+      "qhull": {"repository": "https://github.com/qhull/qhull.git", "revision": "0c8fc90d2037588024d9964515c1e684f6007ecc"}
+    }
   }
 }

@@ -1,22 +1,32 @@
-# OpenUSD browser binding
+# C++ browser runtime candidates
 
-The runtime downloaded during npm ci is an approved legacy artifact release,
-not a verified C++ source rebuild. Its bytes and original Studio revision are
-pinned in tools/scripts/viewerRuntimeParams.js. Do not edit the generated
-files in web/public/usd-viewer/bindings.
+The approved legacy runtime release remains pinned by
+`tools/scripts/viewerRuntimeParams.js`. It must not be overwritten by a build.
+The source revisions below are compatible candidates, not a reconstruction of
+the undocumented original compiler provenance.
 
-To build an isolated candidate from the pinned OpenUSD and SDK revisions:
+Build either candidate from the immutable Linux/amd64 compiler container
+(Docker is required; run from the repository root):
 
 ```bash
 node tools/usd-viewer/build-bindings.mjs --bootstrap
+node tools/usd-viewer/build-bindings.mjs --mujoco
 ```
 
-The candidate is written to .cache/usd-wasm/candidate, never the active viewer.
-Alternatively supply OPENUSD_EMSCRIPTEN_SOURCE and EMSDK checkouts matching
-wasm-build-lock.json. The script prints candidate hashes. The candidate
-source and compiler pins do not claim provenance for the legacy release.
-A promoted build must pass the browser regression, including uniform
-displayColor interpolation, and have independently reproduced hashes.
+Each invocation creates a distinct empty output directory under
+`.cache/wasm-cpp/`. The recipe verifies its compiler version, Git commit
+identities, and SHA-256 of archive inputs before compiling. All MuJoCo libraries
+are compiled from source; no third-party prebuilt archives are linked.
+OpenUSD's Tint dependency graph is fetched from immutable commits recorded by
+its pinned DEPS files and checked after each checkout.
+
+The WASM C++ reproducibility workflow runs two independent compilations per
+engine, compares every output byte and verifies SHA-256 manifests, then
+replaces the runtime only in an isolated browser testing workspace. The
+workflow has read-only repository permissions and never publishes artifacts
+to a release. Candidate artifacts are retained for seven days. Only promote a
+new release after the two independent builds, both browser tests, and standard
+Studio CI succeed; update the release manifest in a separate reviewed commit.
 
 ## Comau N-220-27 USDZ regression
 
