@@ -61,6 +61,17 @@ def compile_usd():
     replace(script, "if MacOS() or Linux():\n    if apple_utils.IsHostArm():", "if MacOS():\n    if apple_utils.IsHostArm():")
     # Fail closed for any download not preverified in the lock.
     replace(script, 'filename = url.split("/")[-1]', 'filename = url.split("/")[-1]\n        if not os.path.isfile(filename):\n            raise RuntimeError("Unpinned or missing archive: " + url)')
+    # OpenUSD's static-plugin generator expression was added after the
+    # pinned Emscripten image's CMake 3.22. Keep the WASM build compatible
+    # without changing the reproducible toolchain.
+    private_cmake = source / "cmake/macros/Private.cmake"
+    replace(private_cmake,
+            '        target_link_libraries(${NAME} INTERFACE "$<LINK_LIBRARY:LOAD_PLUGIN,${NAME}_internal>")',
+            '        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")\n'
+            '            target_link_libraries(${NAME} INTERFACE "$<LINK_LIBRARY:LOAD_PLUGIN,${NAME}_internal>")\n'
+            '        else()\n'
+            '            target_link_libraries(${NAME} INTERFACE ${NAME}_internal)\n'
+            '        endif()')
     # Tint and all of its DEPS are immutable Git revisions. The upstream
     # helper ignores git errors; validate every checkout and forbid tags.
     checkout(pin["tint"], downloads / "tint")
