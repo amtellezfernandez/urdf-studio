@@ -15,6 +15,7 @@ type FileUtilsMenusProps = Pick<
   TopNavBarProps,
   | "openExportDialog"
   | "onExportGlb"
+  | "onExportBlenderRig"
   | "onSave"
   | "onRevert"
   | "canRevert"
@@ -37,6 +38,7 @@ type FileUtilsMenuActionProps = {
 export function FileUtilsMenus({
   openExportDialog,
   onExportGlb,
+  onExportBlenderRig,
   onSave,
   onRevert,
   canRevert,
@@ -65,6 +67,11 @@ export function FileUtilsMenus({
           {onExportGlb && (
             <DropdownMenuItem onClick={onExportGlb} className={menuItemClass}>
               Export GLB
+            </DropdownMenuItem>
+          )}
+          {onExportBlenderRig && (
+            <DropdownMenuItem onClick={onExportBlenderRig} className={menuItemClass}>
+              Export Blender rig
             </DropdownMenuItem>
           )}
           {showAssemblyExportAction && onExportAssemblyUrdf ? (

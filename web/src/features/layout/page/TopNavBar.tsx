@@ -23,6 +23,7 @@ type TopNavMenusProps = Pick<
   | "onCanonicalOrder"
   | "onExportAssemblyUrdf"
   | "onExportGlb"
+  | "onExportBlenderRig"
   | "onExportCurrentWorldSceneLayer"
   | "onExportWorldRolloutCampaign"
   | "onFixMeshPaths"
@@ -109,6 +110,7 @@ const TopNavMenus = ({
         showAssemblyExportAction={workspaceModeUi.showAssemblyActions}
         onExportAssemblyUrdf={props.onExportAssemblyUrdf}
         onExportGlb={props.onExportGlb}
+        onExportBlenderRig={props.onExportBlenderRig}
         openExportDialog={props.openExportDialog}
         onSave={props.onSave}
         onRevert={props.onRevert}

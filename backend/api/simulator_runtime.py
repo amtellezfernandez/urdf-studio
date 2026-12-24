@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import math
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
@@ -54,6 +56,7 @@ async def export_robot_glb(
     source_urdf: str = Form(...),
     joint_values: str = Form(...),
     files: list[UploadFile] = File(...),
+    blender_rig: bool = Form(False),
     _access: None = Depends(require_simulator_operator_access_async),
 ) -> Response:
     """Assemble converted Studio visuals without starting a Blender workspace."""
@@ -93,6 +96,13 @@ async def export_robot_glb(
             )
             if not result:
                 raise ValueError("The robot has no visual geometry.")
+            if blender_rig:
+                bundle = BytesIO()
+                with ZipFile(bundle, "w") as archive:
+                    archive.write(output, "robot.glb")
+                    script = Path(__file__).resolve().parents[1] / "services" / "blender_rig.py"
+                    archive.write(script, "import_robot.py")
+                return Response(bundle.getvalue(), media_type="application/zip")
             return Response(output.read_bytes(), media_type="model/gltf-binary")
     except (ValueError, ET.ParseError, OSError, RuntimeError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

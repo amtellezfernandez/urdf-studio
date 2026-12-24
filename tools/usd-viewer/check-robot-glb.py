@@ -224,6 +224,63 @@ def check_mimic_motion(tree, binary, joints, mimics):
     assert covered == set(mimics)
 
 
+def check_rig(path, joints, mimics):
+    import bpy
+
+    def controls():
+        return {obj["joint_name"]: obj for obj in bpy.context.scene.objects if "joint_name" in obj}
+
+    def channel(name):
+        return "location" if joints[name][2] == "prismatic" else "rotation_euler"
+
+    def move(objects, amount, *, use_move_tool=False):
+        for name, obj in objects.items():
+            if name in mimics:
+                continue
+            if use_move_tool and channel(name) == "location":
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                bpy.context.view_layer.objects.active = obj
+                result = bpy.ops.transform.translate(
+                    value=(0, 0, amount), orient_type="LOCAL", constraint_axis=(False, False, True)
+                )
+                assert result == {"FINISHED"}
+            else:
+                getattr(obj, channel(name)).z = amount
+            np.testing.assert_allclose(getattr(obj, channel(name)).z, amount, atol=1e-6)
+        bpy.context.view_layer.update()
+        for name, mimic in mimics.items():
+            source = mimic["joint"]
+            expected = getattr(objects[source], channel(source)).z * mimic["multiplier"]
+            np.testing.assert_allclose(getattr(objects[name], channel(name)).z, expected, atol=1e-6)
+            assert objects[name].animation_data.drivers[0].is_valid
+        for name, (_, child, kind, _, _, _) in joints.items():
+            obj = objects[name]
+            link = bpy.context.scene.objects[child]
+            delta = getattr(obj, channel(name)).z
+            if kind == "prismatic":
+                shift = link.matrix_world.translation - initial[child].translation
+                np.testing.assert_allclose(shift, obj.matrix_world.to_3x3().col[2] * delta, atol=1e-6)
+        print("Manual joint motion:", {name: getattr(obj, channel(name)).z for name, obj in objects.items()})
+
+    objects = controls()
+    assert set(objects) == set(joints)
+    initial = {obj.name: obj.matrix_world.copy() for obj in bpy.context.scene.objects}
+    for name, (parent, child, _, _, frame, _) in joints.items():
+        basis = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+        local = initial[parent].inverted() @ initial[child]
+        np.testing.assert_allclose(basis.T @ np.array(local) @ basis, frame, atol=1e-6)
+    move(objects, 0.01, use_move_tool=True)
+    saved = str(path.with_suffix(".blend"))
+    bpy.ops.wm.save_as_mainfile(filepath=saved)
+    bpy.ops.wm.open_mainfile(filepath=saved, use_scripts=False)
+    move(controls(), -0.005)
+    move(controls(), 0)
+    for name, matrix in initial.items():
+        np.testing.assert_allclose(bpy.context.scene.objects[name].matrix_world, matrix, atol=1e-6)
+    print("Mimic drivers survived reopening the Blender file")
+
+
 def check_motion(joints, follow):
     import bpy
     from mathutils import Matrix
@@ -291,6 +348,9 @@ if __name__ == "__main__":
     joints, mimics = joint_frames(expected["urdf"], expected["positions"])
     tree, binary = read_glb(path)
     check_file(tree, joints, mimics)
+    if "--rig" in sys.argv:
+        check_rig(path, joints, mimics)
+        sys.exit(0)
     if "bpy" in sys.modules:
         import bpy
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import uuid
 from types import SimpleNamespace
 from typing import cast, get_args
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import pytest
 
@@ -192,14 +194,14 @@ def test_glb_export_rejects_invalid_mimic(source: str) -> None:
     assert "mimic" in response.json()["detail"]
 
 
-def _export_glb(urdf, positions):
+def _export_glb(urdf, positions, *, blender_rig=False):
     import trimesh
 
     with _patch_security_settings():
         return asyncio.run(_request_json(
             "POST", "/simulators/blender/export-glb",
             headers=_operator_headers(),
-            data={"source_urdf": urdf, "joint_values": json.dumps(positions)},
+            data={"source_urdf": urdf, "joint_values": json.dumps(positions), "blender_rig": blender_rig},
             files={"files": ("box.stl", trimesh.creation.box().export(file_type="stl"))},
         ))
 
@@ -216,6 +218,16 @@ def _check_glb_export(tmp_path, urdf, positions, follow=None):
     if blender := os.getenv("BLENDER_PATH"):
         command = [blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python"]
     subprocess.run([*command, checker, "--", glb, expected], check=True)
+    if "<mimic" in urdf:
+        bundle = _export_glb(urdf, positions, blender_rig=True)
+        assert bundle.status_code == 200
+        assert bundle.headers["content-type"] == "application/zip"
+        with ZipFile(BytesIO(bundle.content)) as archive:
+            assert archive.read("robot.glb") == response.content
+            script = tmp_path / "import_robot.py"
+            script.write_bytes(archive.read("import_robot.py"))
+        if blender:
+            subprocess.run([*command, script, "--python", checker, "--", "--rig", glb, expected], check=True)
 
 
 def _world_package_payload() -> dict:

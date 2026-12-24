@@ -1112,7 +1112,12 @@ const Index = () => {
     resetSimulationPrepReviewState();
   }, [originalUrdfContent, resetSimulationPrepReviewState, urdfLoadRevision]);
 
-  const { getResolvedExportUrdfContent, handleExportCurrentUrdf, handleExportGlb } = useUrdfExportActions({
+  const {
+    getResolvedExportUrdfContent,
+    handleExportCurrentUrdf,
+    handleExportGlb,
+    handleExportBlenderRig,
+  } = useUrdfExportActions({
     meshFiles,
     canonicalDraftContent: canonicalSynthesisPreview?.draftContent,
     getBaseExportContent: getExportUrdfContent,
@@ -1454,6 +1459,9 @@ const Index = () => {
     showMenus: Boolean(originalUrdfContent && vizUrdfContent),
     openExportDialog: handleExportCurrentUrdf,
     onExportGlb: convertedWorkspace.current && Object.keys(meshFiles).length ? handleExportGlb : undefined,
+    onExportBlenderRig: Object.keys(meshFiles).some(path => /\.(stl|glb)$/i.test(path))
+      ? handleExportBlenderRig
+      : undefined,
     onSave: handleSave,
     onRevert: handleRevert,
     canRevert,

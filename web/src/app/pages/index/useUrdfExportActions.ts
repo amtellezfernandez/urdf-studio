@@ -88,32 +88,35 @@ export const useUrdfExportActions = ({
     toast.success("Exported URDF");
   }, [downloadDocument, getResolvedExportUrdfContent, resolvedRobotName, robotName]);
 
-  const handleExportGlb = useCallback(async () => {
+  const exportRobot = useCallback(async (blenderRig: boolean) => {
     if (!meshFiles || exportingGlb.current) return;
     exportingGlb.current = true;
     try {
       const form = new FormData();
+      if (blenderRig) form.append("blender_rig", "true");
       form.append("source_urdf", getResolvedExportUrdfContent());
       form.append("joint_values", JSON.stringify(useJointStore.getState().jointValues));
       for (const [path, blob] of Object.entries(meshFiles)) form.append("files", blob, path);
+      const label = blenderRig ? "Blender rig" : "GLB";
       const response = await guardedFetch(
         `${API_BASE_URL}/simulators/blender/export-glb`,
         { method: "POST", body: form },
-        { requiredBackends: ["core-api"], context: "Export GLB" }
+        { requiredBackends: ["core-api"], context: `Export ${label}` }
       );
-      await assertBackendResponseOk(response, "Could not export the robot GLB.");
+      await assertBackendResponseOk(response, `Could not export the robot ${label}.`);
       const name = resolveUrdfExportFileName({ resolvedRobotName, robotName });
-      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, ".glb"));
-      toast.success("Exported GLB");
+      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, blenderRig ? "-blender.zip" : ".glb"));
+      toast.success(blenderRig ? "Unzip and run import_robot.py in Blender" : "Exported GLB");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not export the robot GLB.");
+      toast.error(error instanceof Error ? error.message : "Could not export the robot.");
     } finally {
       exportingGlb.current = false;
     }
   }, [getResolvedExportUrdfContent, meshFiles, resolvedRobotName, robotName]);
 
   return {
-    handleExportGlb,
+    handleExportGlb: useCallback(() => exportRobot(false), [exportRobot]),
+    handleExportBlenderRig: useCallback(() => exportRobot(true), [exportRobot]),
     getResolvedExportUrdfContent,
     handleExportCurrentUrdf,
   };
