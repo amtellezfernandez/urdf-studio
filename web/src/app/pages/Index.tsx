@@ -1,4 +1,7 @@
-import { useNativeRobotDraft } from "@/app/pages/index/useNativeRobotDraft";
+import { saveConvertedUrdf, useNativeRobotDraft, type ConvertedUrdf } from "@/app/pages/index/useNativeRobotDraft";
+import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
+import { base64ToBlob } from "@/shared/lib/blobEncoding";
+import { useJointStore } from "@/shared/store/useJointStore";
 import { useState, useCallback, useMemo, startTransition, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -293,6 +296,19 @@ const Index = () => {
   });
   const [hasWorldOnlyContent, setHasWorldOnlyContent] = useState(false);
   const [nativeRobotSource, setNativeRobotSource] = useState<NativeRobotSource | null>(null);
+  const pendingPose = useRef<Record<string, number> | null>(null);
+  const convertedWorkspace = useRef(false);
+  const converting = useRef(false);
+  const currentSource = useRef(nativeRobotSource);
+  currentSource.current = nativeRobotSource;
+  const openConvertedUrdf = useCallback((source: ConvertedUrdf) => {
+    loadUrdfText(source.urdf, { filename: source.filename, meshFiles: source.meshFiles });
+    pendingPose.current = source.jointValues;
+    convertedWorkspace.current = true;
+    setNativeRobotSource(null);
+    setHasWorldOnlyContent(false);
+    setShowUrdfEditor(true);
+  }, [loadUrdfText]);
   const [scenariosDialogOpen, setScenariosDialogOpen] = useState(false);
   const [waypointRecorderOpen, setWaypointRecorderOpen] = useState(false);
   const hasEnteredWorkspace = hasLoadedFiles || hasWorldOnlyContent;
@@ -301,6 +317,7 @@ const Index = () => {
     recoverNativeRobot,
     recoveryDraft: nativeRecoveryDraft,
   } = useNativeRobotDraft({
+    onRecoverUrdf: openConvertedUrdf,
     hasEnteredWorkspace,
     nativeRobotSource,
     setHasWorldOnlyContent,
@@ -533,14 +550,30 @@ const Index = () => {
     () => Boolean(savedVizUrdfContent && savedVizUrdfContent !== vizUrdfContent),
     [savedVizUrdfContent, vizUrdfContent],
   );
+  const saveWorkspace = useCallback(async (content: string) => {
+    if (convertedWorkspace.current && urdfFile) {
+      try {
+        await saveConvertedUrdf({
+          filename: activeUrdfPath || urdfFile.name,
+          urdf: content,
+          meshFiles,
+          jointValues: pendingPose.current ?? useJointStore.getState().jointValues,
+        });
+      } catch {
+        toast.error("Could not save this URDF and its meshes in browser storage.");
+        return;
+      }
+    }
+    setSavedVizUrdfContent(content);
+    toast.success("Changes saved");
+  }, [activeUrdfPath, meshFiles, setSavedVizUrdfContent, urdfFile]);
   const handleSave = useCallback(() => {
     if (!vizUrdfContent) {
       toast.error("No URDF content to save");
       return;
     }
-    setSavedVizUrdfContent(vizUrdfContent);
-    toast.success("Changes saved");
-  }, [setSavedVizUrdfContent, vizUrdfContent]);
+    void saveWorkspace(vizUrdfContent);
+  }, [saveWorkspace, vizUrdfContent]);
   const handleRevert = useCallback(() => {
     if (!savedVizUrdfContent) {
       toast.error("No saved URDF content found");
@@ -701,7 +734,8 @@ const Index = () => {
     toast.success("OpenUSD preview opened. Source revision and provenance are preserved.");
   }, [handleImportWorldLayoutFromEntry]);
   const handleConvertNativeUsdToUrdf = useCallback(async () => {
-    if (nativeRobotSource?.format !== "USD") return;
+    if (nativeRobotSource?.format !== "USD" || converting.current) return;
+    converting.current = true;
     try {
       const form = new FormData();
       form.append("primary_path", nativeRobotSource.primaryPath);
@@ -711,15 +745,31 @@ const Index = () => {
       const response = await fetch(API_BASE_URL + endpoint, { method: "POST", body: imported ? undefined : form });
       const result = await response.json();
       if (!response.ok || !result.urdf) throw new Error(result.detail || "USD conversion failed.");
-      loadUrdfText(result.urdf, { filename: nativeRobotSource.label.replace(/\.[^.]+$/, "") + ".urdf" });
-      setNativeRobotSource(null);
-      setHasWorldOnlyContent(false);
-      setShowUrdfEditor(true);
-      toast.info("Opened editable URDF kinematics. Geometry and inertia are omitted.");
+      if (currentSource.current !== nativeRobotSource) return;
+      const meshFiles = Object.fromEntries(Object.entries<string>(result.meshAssets).map(([path, base64Content]) =>
+        [path, base64ToBlob({ base64Content, mimeType: "model/stl" })]
+      ));
+      const values = useNativeRobotStructureStore.getState().jointValues;
+      const jointValues = Object.fromEntries(Object.entries<string>(result.jointNames).map(([path, name]) =>
+        [name, (values[path] ?? 0) * (result.jointScales[path] ?? 1)]
+      ));
+      const source = {
+        filename: nativeRobotSource.label.replace(/\.[^.]+$/, "") + ".urdf",
+        urdf: result.urdf,
+        meshFiles,
+        jointValues,
+      };
+      await saveConvertedUrdf(source);
+      if (currentSource.current !== nativeRobotSource) return;
+      openConvertedUrdf(source);
+      toast.info(result.report.warnings[0]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "USD conversion failed.");
     }
-  }, [nativeRobotSource, loadUrdfText]);
+    finally {
+      converting.current = false;
+    }
+  }, [nativeRobotSource, openConvertedUrdf]);
   const { workspaceTransfer } = useWorkspaceTransferLauncher({
     activeUrdfPath,
     attachedIluSessionId,
@@ -1103,11 +1153,20 @@ const Index = () => {
   });
 
   const handleRobotJointsLoaded = useCallback((joints: string[], angles: Record<string, number>) => {
+    const restored = pendingPose.current ?? (convertedWorkspace.current ? useJointStore.getState().jointValues : null);
+    if (joints.length) pendingPose.current = null;
+    const initial = { ...angles };
+    if (restored) {
+      for (const name of joints) {
+        if (Number.isFinite(restored[name])) initial[name] = restored[name];
+      }
+    }
     startTransition(() => {
       setAvailableJoints(joints);
-      setJointValues(angles);
+      setJointValues(initial);
       // Don't automatically select a joint - let user choose what to select
     });
+    return initial;
   }, [setJointValues]);
 
   const hasRotationChanges = useMemo(
@@ -1358,6 +1417,8 @@ const Index = () => {
 
   const worldHubEnabled = isWorldHubConfigured();
   const handleGoHome = useCallback(() => {
+    convertedWorkspace.current = false;
+    pendingPose.current = null;
     resetLoadedUrdf();
     clearCameras();
     clearObjects();
@@ -1686,7 +1747,13 @@ const Index = () => {
     onJointChange: handleJointChange,
     onJointSelect: setSelectedJoint,
     selectedJoint,
-    onVizUrdfChange: handleVizUrdfChange,
+    onVizUrdfChange: (content: string) => {
+      if (convertedWorkspace.current) {
+        pendingPose.current = useJointStore.getState().jointValues;
+        void saveWorkspace(content);
+      }
+      handleVizUrdfChange(content);
+    },
     onJointAxisChange: handleJointAxisChange,
     onJointOriginChange: handleJointOriginChange,
     onResetAxis: handleResetAxis,

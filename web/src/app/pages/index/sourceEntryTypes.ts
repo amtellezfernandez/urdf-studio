@@ -15,7 +15,7 @@ export type SourceEntryWorldLayoutImportOptions = {
 export type SourceEntryActions = {
   nativeDraftRecovery?: {
     label: string;
-    format: NativeRobotFormat;
+    format: NativeRobotFormat | "URDF";
     savedAt: string;
     onRecover: () => void;
     onDiscard: () => void;

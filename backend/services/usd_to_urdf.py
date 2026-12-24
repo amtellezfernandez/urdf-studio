@@ -7,13 +7,17 @@ not treated as robots.
 
 from __future__ import annotations
 
+import base64
 from collections import defaultdict
+import hashlib
 import math
 from xml.etree import ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-from backend.services.world_usd_interchange import WorldUsdInterchangeError, _require_pxr
+import numpy as np
+
+from backend.services.world_usd_interchange import WorldUsdInterchangeError, _require_pxr, _triangulate
 
 
 class UsdToUrdfError(ValueError):
@@ -62,13 +66,84 @@ def _joint_targets(joint: Any) -> tuple[str, str] | None:
     return body0[0], body1[0]
 
 
+def _joint_frame(gf, position, rotation):
+    frame = gf.Matrix4d(1).SetRotate(gf.Quatd(rotation))
+    frame.SetTranslateOnly(gf.Vec3d(position))
+    return frame
+
+
+def _mesh_bytes(mesh, transform, scale):
+    points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
+    counts = mesh.GetFaceVertexCountsAttr().Get()
+    indices = mesh.GetFaceVertexIndicesAttr().Get()
+    if not counts or not indices or sum(counts) != len(indices) or min(indices) < 0 or max(indices) >= len(points):
+        raise UsdToUrdfError(f"Invalid mesh topology at {mesh.GetPath()}.")
+    faces = np.asarray(_triangulate(counts, indices), dtype=np.int64)
+    if not len(faces):
+        raise UsdToUrdfError(f"Empty mesh at {mesh.GetPath()}.")
+    matrix = np.asarray(transform)
+    vertices = (points @ matrix[:3, :3] + matrix[3, :3]) * scale
+    if not np.isfinite(vertices).all():
+        raise UsdToUrdfError(f"Invalid mesh coordinates at {mesh.GetPath()}.")
+    if (mesh.GetOrientationAttr().Get() == "leftHanded") != (np.linalg.det(matrix[:3, :3]) < 0):
+        faces = faces[:, ::-1]
+    triangles = vertices[faces]
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    # Binary STL stores one normal, three vertices and a two-byte attribute per face.
+    records = np.zeros(len(faces), dtype=[("normal", "<f4", 3), ("vertices", "<f4", (3, 3)), ("attribute", "<u2")])
+    records["normal"] = normals / np.where(lengths == 0, 1, lengths)
+    records["vertices"] = triangles
+    return bytes(80) + len(faces).to_bytes(4, "little") + records.tobytes()
+
+
+def _attach_geometry(urdf, bodies, names, frames, scale, usd, geom, physics):
+    robot = ET.fromstring(urdf)
+    links = {link.get("name"): link for link in robot.findall("link")}
+    cache = geom.XformCache()
+    assets = {}
+    filenames = {}
+    for path, body in bodies.items():
+        link = links[names[path]]
+        body_inverse = cache.GetLocalToWorldTransform(body).GetInverse()
+        for prim in usd.PrimRange(body, usd.TraverseInstanceProxies()):
+            if prim != body and prim.HasAPI(physics.RigidBodyAPI):
+                continue
+            if not prim.IsA(geom.Mesh):
+                continue
+            owner = prim
+            while owner != body and not owner.HasAPI(physics.RigidBodyAPI):
+                owner = owner.GetParent()
+            if owner != body:
+                continue
+            transform = cache.GetLocalToWorldTransform(prim) * body_inverse * frames[path].GetInverse()
+            data = _mesh_bytes(geom.Mesh(prim), transform, scale)
+            digest = hashlib.sha256(data).digest()
+            if digest not in filenames:
+                filename = f"meshes/{names[path]}_{len(assets)}.stl"
+                filenames[digest] = filename
+                assets[filename] = base64.b64encode(data).decode("ascii")
+            filename = filenames[digest]
+            if prim.HasAPI(physics.CollisionAPI):
+                ET.SubElement(ET.SubElement(link, "collision"), "geometry").append(ET.Element("mesh", filename=filename))
+            if geom.Imageable(prim).ComputePurpose() != "guide" and geom.Imageable(prim).ComputeVisibility() != "invisible":
+                ET.SubElement(ET.SubElement(link, "visual"), "geometry").append(ET.Element("mesh", filename=filename))
+    if assets:
+        ET.indent(robot)
+        urdf = ET.tostring(robot, encoding="unicode")
+    return urdf, assets
+
+
 def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     try:
-        _Gf, _Sdf, Usd, UsdGeom, UsdPhysics, _UsdShade, _Vt = _require_pxr()
+        Gf, _Sdf, Usd, UsdGeom, UsdPhysics, _UsdShade, _Vt = _require_pxr()
     except WorldUsdInterchangeError as exc:
         raise UsdToUrdfError(str(exc)) from exc
 
-    stage = Usd.Stage.Open(str(usd_path))
+    try:
+        stage = Usd.Stage.Open(str(usd_path))
+    except RuntimeError as exc:
+        raise UsdToUrdfError("Could not open the USD stage. Check the file and its referenced layers.") from exc
     if stage is None:
         raise UsdToUrdfError(f"Failed to open USD stage: {usd_path}")
 
@@ -112,6 +187,7 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     if not links_by_path:
         raise UsdToUrdfError("The articulation root has no rigid-body links.")
 
+    frames = {path: Gf.Matrix4d(1) for path in links_by_path}
     joints: list[dict[str, Any]] = []
     unsupported_joint_types: list[str] = []
     for prim in stage.Traverse():
@@ -131,12 +207,8 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
             continue
         axis = str(joint_api.GetAxisAttr().Get() or "X") if joint_type != "fixed" else "X"
         axis_vector = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}.get(axis.upper(), (1.0, 0.0, 0.0))
-        local_pos = tuple(v * meters_per_unit for v in _vec3(joint_api.GetLocalPos0Attr().Get()))
-        local_rot = joint_api.GetLocalRot0Attr().Get()
-        if local_rot:
-            origin_xyz, origin_rpy = local_pos, _quaternion_to_rpy(local_rot)
-        else:
-            origin_xyz, origin_rpy = local_pos, (0.0, 0.0, 0.0)
+        parent_frame = _joint_frame(Gf, joint_api.GetLocalPos0Attr().Get(), joint_api.GetLocalRot0Attr().Get())
+        frames[targets[1]] = _joint_frame(Gf, joint_api.GetLocalPos1Attr().Get(), joint_api.GetLocalRot1Attr().Get())
         lower = joint_api.GetLowerLimitAttr().Get() if joint_type != "fixed" else None
         upper = joint_api.GetUpperLimitAttr().Get() if joint_type != "fixed" else None
         if joint_type != "fixed":
@@ -144,7 +216,7 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
             finite_upper = upper is not None and math.isfinite(upper)
             if joint_type == "revolute" and not finite_lower and not finite_upper:
                 joint_type = "continuous"
-            elif not (finite_lower and finite_upper):
+            elif not (finite_lower and finite_upper) or lower > upper:
                 raise UsdToUrdfError(f"Cannot represent the joint limits on {prim.GetPath()} in URDF.")
             else:
                 scale = math.pi / 180 if joint_type == "revolute" else meters_per_unit
@@ -155,8 +227,8 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
             "child": targets[1],
             "type": joint_type,
             "axis": axis_vector,
-            "origin_xyz": origin_xyz,
-            "origin_rpy": origin_rpy,
+            "path": str(prim.GetPath()),
+            "parent_frame": parent_frame,
             "lower": lower,
             "upper": upper,
         })
@@ -172,6 +244,10 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     children = defaultdict(list)
     for joint in joints:
         children[joint["parent"]].append(joint["child"])
+        frame = joint["parent_frame"] * frames[joint["parent"]].GetInverse()
+        xyz = _vec3(frame.ExtractTranslation())
+        joint["origin_rpy"] = _quaternion_to_rpy(frame.ExtractRotation().GetQuaternion())
+        joint["origin_xyz"] = [value * meters_per_unit for value in xyz]
     visited = set()
     pending = root_links.copy()
     while pending:
@@ -188,6 +264,8 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     robot = ET.Element("robot", name=robot_name)
     if len(set(link_names.values())) != len(link_names):
         raise UsdToUrdfError("USD link names must be unique after conversion.")
+    if len({joint["name"] for joint in joints}) != len(joints):
+        raise UsdToUrdfError("USD joint names must be unique after conversion.")
     for name in link_names.values():
         ET.SubElement(robot, "link", name=name)
     for joint in joints:
@@ -203,14 +281,17 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     ET.indent(robot)
     urdf = ET.tostring(robot, encoding="unicode")
 
-    warnings = [
-        "Visual and collision geometry is not yet emitted into URDF; links were preserved so kinematics can be edited.",
-        "Mass, inertia, materials, USD variants, and payload composition were not converted.",
-    ]
+    urdf, assets = _attach_geometry(urdf, links_by_path, link_names, frames, meters_per_unit, Usd, UsdGeom, UsdPhysics)
+    warnings = ["Mass, inertia and materials were not converted."]
+    if not assets:
+        warnings.insert(0, "No supported mesh geometry was found. The URDF contains only links and joints.")
     if unsupported_joint_types:
         warnings.append(f"Skipped unsupported joint types: {', '.join(sorted(set(unsupported_joint_types)))}.")
     return {
         "urdf": urdf,
+        "meshAssets": assets,
+        "jointNames": {joint["path"]: joint["name"] for joint in joints},
+        "jointScales": {joint["path"]: meters_per_unit for joint in joints if joint["type"] == "prismatic"},
         "report": {
             "linksConverted": len(links_by_path),
             "jointsConverted": len(joints),

@@ -291,7 +291,7 @@ export interface Viewer3DProps {
   onRobotJointsLoaded?: (
     joints: string[],
     angles: Record<string, number>
-  ) => void;
+  ) => Record<string, number> | void;
   onRobotLoaded?: (robot: URDFRobot | null) => void;
   onMotionDataNodesGenerated?: (nodes: Node[], edges: Edge[]) => void;
   onPlayingChange?: (isPlaying: boolean) => void;

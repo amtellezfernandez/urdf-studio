@@ -2,6 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { toast } from "sonner";
 import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
+import type { MeshFiles } from "@/shared/types/feature";
+
+export type ConvertedUrdf = {
+  filename: string;
+  urdf: string;
+  meshFiles: MeshFiles;
+  jointValues: Record<string, number>;
+};
 
 const NATIVE_DRAFT_STORAGE = {
   databaseName: "urdfstudio-native-drafts",
@@ -11,7 +19,8 @@ const NATIVE_DRAFT_STORAGE = {
 } as const;
 
 type StoredNativeDraft = {
-  format: NativeRobotSource["format"];
+  format: NativeRobotSource["format"] | "URDF";
+  urdf?: string;
   primaryPath: string;
   label: string;
   url?: string;
@@ -43,12 +52,32 @@ const readDraft = async (): Promise<StoredNativeDraft | null> => {
   return draft;
 };
 
-const writeDraft = async (
-  source: NativeRobotSource,
-  draftId: string,
-): Promise<void> => {
+const storeDraft = async (draft: StoredNativeDraft): Promise<void> => {
   const database = await openDatabase();
-  if (!database) return;
+  if (!database) throw new Error("Browser storage is unavailable.");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readwrite");
+      transaction.objectStore(NATIVE_DRAFT_STORAGE.storeName).put(draft, NATIVE_DRAFT_STORAGE.draftKey);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    database.close();
+  }
+};
+
+export const saveConvertedUrdf = (source: ConvertedUrdf) => storeDraft({
+  format: "URDF",
+  primaryPath: source.filename,
+  label: source.filename,
+  urdf: source.urdf,
+  files: Object.entries(source.meshFiles).map(([path, blob]) => ({ path, blob })),
+  jointValues: source.jointValues,
+  savedAt: new Date().toISOString(),
+});
+
+const writeDraft = async (source: NativeRobotSource, draftId: string): Promise<void> => {
   const files = source.files.map((file) => ({ path: file.webkitRelativePath || file.name, blob: file }));
   const draft: StoredNativeDraft = {
     format: source.format,
@@ -60,17 +89,11 @@ const writeDraft = async (
     draftId,
     savedAt: new Date().toISOString(),
   };
-  await new Promise<void>((resolve) => {
-    const transaction = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readwrite");
-    transaction.objectStore(NATIVE_DRAFT_STORAGE.storeName).put(draft, NATIVE_DRAFT_STORAGE.draftKey);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => resolve();
-  });
-  database.close();
+  await storeDraft(draft);
 };
 
 const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
-  format: draft.format,
+  format: draft.format === "MJCF" ? "MJCF" : "USD",
   primaryPath: draft.primaryPath,
   label: draft.label,
   url: draft.url,
@@ -95,6 +118,7 @@ const clearDraft = async (): Promise<void> => {
 };
 
 type UseNativeRobotDraftParams = {
+  onRecoverUrdf: (source: ConvertedUrdf) => void;
   hasEnteredWorkspace: boolean;
   nativeRobotSource: NativeRobotSource | null;
   setHasWorldOnlyContent: (value: boolean) => void;
@@ -102,6 +126,7 @@ type UseNativeRobotDraftParams = {
 };
 
 export const useNativeRobotDraft = ({
+  onRecoverUrdf,
   hasEnteredWorkspace,
   nativeRobotSource,
   setHasWorldOnlyContent,
@@ -127,7 +152,7 @@ export const useNativeRobotDraft = ({
   useEffect(() => {
     if (!nativeRobotSource || nativeRobotSource.format !== "USD") return;
     const draftId = crypto.randomUUID();
-    void writeDraft(nativeRobotSource, draftId);
+    void writeDraft(nativeRobotSource, draftId).catch(() => toast.error("Browser storage could not save the USD source."));
     return useNativeRobotStructureStore.subscribe((state, previous) => {
       if (!state.structure || state.jointValues === previous.jointValues) return;
       try {
@@ -140,6 +165,20 @@ export const useNativeRobotDraft = ({
 
   const recoverNativeRobot = useCallback(() => {
     if (!recoveryDraft) return;
+    if (recoveryDraft.format === "URDF") {
+      if (!recoveryDraft.urdf) {
+        toast.error("The saved URDF is missing its robot description.");
+        return;
+      }
+      onRecoverUrdf({
+        filename: recoveryDraft.label,
+        urdf: recoveryDraft.urdf,
+        meshFiles: Object.fromEntries(recoveryDraft.files.map(({ path, blob }) => [path, blob])),
+        jointValues: recoveryDraft.jointValues ?? {},
+      });
+      setRecoveryDraft(null);
+      return;
+    }
     const source = toSource(recoveryDraft);
     try {
       const pose = JSON.parse(localStorage.getItem(NATIVE_DRAFT_STORAGE.poseKey) ?? "null");
@@ -149,7 +188,7 @@ export const useNativeRobotDraft = ({
     setHasWorldOnlyContent(true);
     setRecoveryDraft(null);
     toast.success("Recovered native USD preview");
-  }, [recoveryDraft, setHasWorldOnlyContent, setNativeRobotSource]);
+  }, [recoveryDraft, onRecoverUrdf, setHasWorldOnlyContent, setNativeRobotSource]);
 
   const discardNativeRobotDraft = useCallback(() => {
     setRecoveryDraft(null);

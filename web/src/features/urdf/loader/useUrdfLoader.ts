@@ -85,7 +85,7 @@ export const useUrdfLoader = (options: UseUrdfLoaderOptions = {}) => {
   );
 
   const updateUrdfFile = useCallback(
-    (content: string, filename = DEFAULT_URDF_FILENAME) => {
+    (content: string, filename = activeUrdfPath?.split("/").pop() || DEFAULT_URDF_FILENAME) => {
       const { analysis, issueSummary, validationError } = analyzeLoadedUrdfContent({
         meshFiles,
         packageRoots,
