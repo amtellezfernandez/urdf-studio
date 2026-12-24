@@ -280,18 +280,45 @@ def test_split_maps_keep_distinct_uvs_and_scalar_channels() -> None:
         assert [pixels.getpixel((x, 0))[channel] for x in (0, 15)] == expected
 
 
-def test_overlapping_uv_islands_bake_to_separate_tiles() -> None:
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+def test_overlapping_uv_islands_bake_to_separate_tiles(mode) -> None:
     from PIL import Image
     from backend.services.usd_texture_bake import bake_pair
 
     primary = np.array([[[0., 0.], [1., 0.], [0., 1.]]] * 2)
     secondary = np.array([[[0.25, 0.5]] * 3, [[0.75, 0.5]] * 3])
     mask = Image.fromarray(np.array([[0, 255]], dtype=np.uint8))
-    _, baked, uv = bake_pair(primary, secondary, Image.new("RGB", (2, 2)), mask)
+    original, baked, uv = bake_pair(primary, secondary, Image.new(mode, (2, 2)), mask)
+    assert original.mode == mode
     assert uv[0, :, 0].max() < uv[1, :, 0].min()
     for triangle, expected in zip(uv, (0, 255)):
         u, v = triangle.mean(axis=0)
         assert baked.getpixel((int(u * baked.width), int((1 - v) * baked.height))) == expected
+
+
+def test_dense_uv_bake_preserves_fine_stripes_and_orientation() -> None:
+    from PIL import Image
+    from backend.services.usd_texture_bake import bake_pair
+
+    # A warped strip on a densely subdivided surface should retain the layout
+    # and the stripe positions, including the direction of the V axis.
+    n = 64
+    u, v = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, n + 1))
+    vertices = np.stack((u, v), axis=-1).reshape(-1, 2)
+    indices = np.arange((n + 1) ** 2).reshape(n + 1, n + 1)[:-1, :-1].ravel()
+    faces = np.stack((indices, indices + 1, indices + n + 2, indices, indices + n + 2, indices + n + 1), axis=1)
+    primary = vertices[faces.reshape(-1, 3)]
+    secondary = primary.copy()
+    secondary[..., 0] += 0.025 * np.sin(2 * np.pi * primary[..., 1])
+    stripes = (np.arange(256) // 2 % 2 * 255).astype(np.uint8)
+    mask = Image.fromarray(np.tile(stripes, (256, 1)))
+    roughness, baked, uv = bake_pair(primary, secondary, Image.new("L", mask.size, 128), mask)
+    assert uv is primary
+    assert roughness.getextrema() == (128, 128)
+    assert baked.width >= mask.width
+    x, y = np.meshgrid((np.arange(baked.width) + 0.5) / baked.width, (np.arange(baked.height) + 0.5) / baked.height)
+    expected = np.floor((x + 0.025 * np.sin(2 * np.pi * (1 - y))) * 128) % 2
+    assert np.mean((np.asarray(baked) > 127) == expected) > 0.99
 
 
 def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:

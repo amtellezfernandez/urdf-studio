@@ -33,6 +33,60 @@ def _affine_mapping(primary, secondary):
     return None
 
 
+def _rasterize(primary, secondary, scalar, resolution):
+    """Project the secondary UVs into the existing layout in bounded batches.
+
+    Shared edges can land on the same texel. Conflicting samples indicate
+    overlapping islands and require distinct atlas tiles.
+    """
+    points = primary * resolution - 0.5
+    points[..., 1] = resolution - 1 - points[..., 1]
+    low = np.ceil(points.min(axis=1)).astype(int)
+    high = np.floor(points.max(axis=1)).astype(int)
+    sizes = np.maximum(high - low + 1, 0)
+    counts = sizes.prod(axis=1)
+    if np.any(counts == 0) or counts.sum() > 8 * resolution**2:
+        return None
+    edges = points[:, 1:] - points[:, :1]
+    det = edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 1, 0] * edges[:, 0, 1]
+    if np.any(np.abs(det) < 1e-10):
+        return None
+    values = np.zeros((resolution, resolution), dtype=np.uint8)
+    covered = np.zeros_like(values, dtype=bool)
+    offsets = np.r_[0, counts.cumsum()]
+    for start in range(0, offsets[-1], 262144):
+        end = min(start + 262144, offsets[-1])
+        samples = np.arange(start, end)
+        faces = np.searchsorted(offsets, samples, side="right") - 1
+        row, col = np.divmod(samples - offsets[faces], sizes[faces, 0])
+        x = low[faces, 0] + col
+        y = low[faces, 1] + row
+        dx, dy = x - points[faces, 0, 0], y - points[faces, 0, 1]
+        a = (dx * edges[faces, 1, 1] - dy * edges[faces, 1, 0]) / det[faces]
+        b = (dy * edges[faces, 0, 0] - dx * edges[faces, 0, 1]) / det[faces]
+        inside = (a >= -1e-7) & (b >= -1e-7) & (a + b <= 1 + 1e-7)
+        x, y, faces = x[inside], y[inside], faces[inside]
+        weights = np.column_stack((1 - a[inside] - b[inside], a[inside], b[inside]))
+        uv = np.einsum("ni,nij->nj", weights, secondary[faces])
+        pixels = _sample(scalar, uv)
+        if np.any(covered[y, x] & (values[y, x] != pixels)):
+            return None
+        values[y, x] = pixels
+        if np.any(values[y, x] != pixels):
+            return None
+        covered[y, x] = True
+    # Extend island borders by two pixels to protect bilinear samples.
+    for _ in range(2):
+        if covered.all():
+            break
+        for axis in (0, 1):
+            for shift in (-1, 1):
+                fill = ~covered & np.roll(covered, shift, axis)
+                values[fill] = np.roll(values, shift, axis)[fill]
+                covered[fill] = True
+    return Image.fromarray(values)
+
+
 def _atlas(primary, secondary, color, scalar):
     """Use a padded tile per triangle when one UV island maps to multiple locations."""
     count = len(primary)
@@ -42,7 +96,7 @@ def _atlas(primary, secondary, color, scalar):
     width, height = columns * tile, rows * tile
     if width > 8192:
         raise ValueError("Too many faces to bake independent UVs into a single texture.")
-    colors = np.zeros((height, width, len(color.getbands())), dtype=np.uint8)
+    colors = np.zeros((height, width) + np.asarray(color).shape[2:], dtype=np.uint8)
     values = np.zeros((height, width), dtype=np.uint8)
     coordinates = np.empty_like(primary)
     # Extend the closest edge over the padding to avoid bleeding between islands.
@@ -66,9 +120,15 @@ def _atlas(primary, secondary, color, scalar):
 def bake_pair(primary, secondary, color, scalar):
     """Return both images on one UV set, preserving the original layout where possible."""
     transform = _affine_mapping(primary, secondary)
-    if transform is None or np.any(primary < 0) or np.any(primary > 1):
-        return _atlas(primary, secondary, color, scalar)
     size = max(color.width, color.height, scalar.width, scalar.height)
+    if np.any(primary < 0) or np.any(primary > 1):
+        return _atlas(primary, secondary, color, scalar)
+    if transform is None:
+        resolution = min(4096, max(2 * size, math.ceil(math.sqrt(len(primary)) * 4)))
+        baked = _rasterize(primary, secondary, scalar, resolution)
+        if baked is None:
+            return _atlas(primary, secondary, color, scalar)
+        return color.resize(baked.size), baked, primary
     extent = max(1, np.linalg.norm(transform[:2], axis=1).max())
     resolution = min(4096, math.ceil(size * extent))
     values = np.empty((resolution, resolution), dtype=np.uint8)
