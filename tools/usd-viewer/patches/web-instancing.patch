@@ -1,0 +1,67 @@
+--- a/pxr/usdImaging/hdEmscripten/CMakeLists.txt
++++ b/pxr/usdImaging/hdEmscripten/CMakeLists.txt
+@@ -21,3 +21,7 @@
+ 
++    CPPFILES
++        ../../imaging/plugin/hdEmbree/instancer.cpp
++        ../../imaging/plugin/hdEmbree/sampler.cpp
++
+     PUBLIC_CLASSES
+         webRenderDelegate
+diff --git a/pxr/usdImaging/hdEmscripten/webRenderDelegate.cpp b/pxr/usdImaging/hdEmscripten/webRenderDelegate.cpp
+index 15e1cb7..ecda096 100644
+--- a/pxr/usdImaging/hdEmscripten/webRenderDelegate.cpp
++++ b/pxr/usdImaging/hdEmscripten/webRenderDelegate.cpp
+@@ -22,6 +22,8 @@
+ // language governing permissions and limitations under the Apache License.
+ //
+ #include "webRenderDelegate.h"
++#include "pxr/imaging/plugin/hdEmbree/instancer.h"
++#include "pxr/imaging/hd/renderIndex.h"
+ #include "pxr/base/gf/vec2f.h"
+ #include "pxr/imaging/hd/bufferArray.h"
+ #include "pxr/imaging/hd/material.h"
+@@ -240,6 +242,26 @@ public:
+             });
+         }
+ 
++        _UpdateInstancer(delegate, dirtyBits);
++        const auto& instancerId = GetInstancerId();
++        if (!instancerId.IsEmpty() || _wasInstanced) {
++            std::vector<GfMatrix4f> matrices;
++            if (!instancerId.IsEmpty()) {
++                auto& index = delegate->GetRenderIndex();
++                HdInstancer::_SyncInstancerAndParents(index, instancerId);
++                auto* instancer = static_cast<HdEmbreeInstancer*>(index.GetInstancer(instancerId));
++                if (instancer) {
++                    for (const auto& m : instancer->ComputeInstanceTransforms(id))
++                        matrices.emplace_back(_transform * GfMatrix4f(m));
++                }
++            }
++            _wasInstanced = !instancerId.IsEmpty();
++            runInMainThread([&]() {
++                const float* buffer = matrices.empty() ? nullptr : matrices.front().data();
++                _rPrim.call<void>("setInstanceTransforms", val(typed_memory_view(
++                    matrices.size() * 16, buffer)), unsigned(matrices.size()), _wasInstanced);
++            });
++        }
+         *dirtyBits &= ~HdChangeTracker::AllSceneDirtyBits;
+     }
+ 
+@@ -279,6 +301,7 @@ private:
+     VtVec3fArray _computedNormals;
+ 
+     HdMeshTopology _topology;
++    bool _wasInstanced = false;
+     GfMatrix4f _transform;
+     VtVec3fArray _points;
+     Hd_VertexAdjacency _adjacency;
+@@ -494,7 +517,7 @@ HdInstancer *
+ WebRenderDelegate::CreateInstancer(HdSceneDelegate *delegate,
+                                                SdfPath const& id)
+ {
+-    return new HdInstancer(delegate, id);
++    return new HdEmbreeInstancer(delegate, id);
+ }
+ 
+ void

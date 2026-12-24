@@ -1,0 +1,94 @@
+diff --git a/pxr/usd/usd/wrapAttributeJs.cpp b/pxr/usd/usd/wrapAttributeJs.cpp
+index 8558698..84b0675 100644
+--- a/pxr/usd/usd/wrapAttributeJs.cpp
++++ b/pxr/usd/usd/wrapAttributeJs.cpp
+@@ -1,3 +1,7 @@
++#include "pxr/base/gf/matrix4d.h"
++#include "pxr/base/gf/quatd.h"
++#include "pxr/base/gf/quatf.h"
++#include "pxr/base/gf/quath.h"
+ #include "pxr/base/vt/value.h"
+ #include "pxr/usd/usd/attribute.h"
+ 
+@@ -6,9 +10,29 @@
+ #include <emscripten/bind.h>
+ using namespace emscripten;
+ 
++template <class Q>
++val QuaternionArray(const Q& q) {
++    val result = val::array();
++    result.call<void>("push", double(q.GetReal()));
++    for (unsigned i = 0; i != 3; ++i)
++        result.call<void>("push", double(q.GetImaginary()[i]));
++    return result;
++}
++
+ val _Get(pxr::UsdAttribute& self) {
+     pxr::VtValue value;
+     self.Get(&value);
++    if (value.IsHolding<pxr::GfQuatf>()) return QuaternionArray(value.UncheckedGet<pxr::GfQuatf>());
++    if (value.IsHolding<pxr::GfQuatd>()) return QuaternionArray(value.UncheckedGet<pxr::GfQuatd>());
++    if (value.IsHolding<pxr::GfQuath>()) return QuaternionArray(value.UncheckedGet<pxr::GfQuath>());
++    if (value.IsHolding<pxr::GfMatrix4d>()) {
++        val result = val::array();
++        const auto& matrix = value.UncheckedGet<pxr::GfMatrix4d>();
++        for (unsigned row = 0; row != 4; ++row)
++            for (unsigned col = 0; col != 4; ++col)
++                result.call<void>("push", matrix[row][col]);
++        return result;
++    }
+     return value._GetJsVal();
+ };
+ 
+diff --git a/pxr/usd/usd/wrapPrimJs.cpp b/pxr/usd/usd/wrapPrimJs.cpp
+index 932e7c2..d820719 100644
+--- a/pxr/usd/usd/wrapPrimJs.cpp
++++ b/pxr/usd/usd/wrapPrimJs.cpp
+@@ -27,6 +27,7 @@
+ #include "pxr/usd/usd/prim.h"
+ #include "pxr/usd/usd/references.h"
+ 
++#include "pxr/usd/usd/relationship.h"
+ #include <emscripten/bind.h>
+ using namespace emscripten;
+ 
+@@ -37,7 +38,27 @@ GetPropertyNames(pxr::UsdPrim& self)
+ };
+ 
+ EMSCRIPTEN_BINDINGS(UsdPrim) {
++  class_<pxr::UsdRelationship>("UsdRelationship")
++    .function("GetTargets", optional_override([](const pxr::UsdRelationship& rel) {
++        pxr::SdfPathVector paths;
++        if (rel) rel.GetForwardedTargets(&paths);
++        val targets = val::array();
++        for (const auto& path : paths) targets.call<void>("push", path.GetString());
++        return targets;
++    }));
+   class_<pxr::UsdPrim>("UsdPrim")
++    .function("GetPath", optional_override([](const pxr::UsdPrim& prim) { return prim.GetPath().GetString(); }))
++    .function("GetChildren", optional_override([](const pxr::UsdPrim& prim) {
++        val children = val::array();
++        for (const auto& child : prim.GetChildren()) children.call<void>("push", child);
++        return children;
++    }))
++    .function("GetAppliedSchemas", optional_override([](const pxr::UsdPrim& prim) {
++        val schemas = val::array();
++        for (const auto& token : prim.GetAppliedSchemas()) schemas.call<void>("push", token.GetString());
++        return schemas;
++    }))
++    .function("GetRelationship", &pxr::UsdPrim::GetRelationship)
+     .function("GetAttribute", &pxr::UsdPrim::GetAttribute)
+     .function("GetTypeName", &pxr::UsdPrim::GetTypeName)
+     .function("GetAttributes", &pxr::UsdPrim::GetAttributes)
+diff --git a/pxr/usd/usd/wrapStageJs.cpp b/pxr/usd/usd/wrapStageJs.cpp
+index 6508450..61dea72 100644
+--- a/pxr/usd/usd/wrapStageJs.cpp
++++ b/pxr/usd/usd/wrapStageJs.cpp
+@@ -130,6 +130,7 @@ EMSCRIPTEN_BINDINGS(UsdStage) {
+     .function("Download", &download)
+     .function("Export", &Export)
+     .function("GetUpAxis", &GetUpAxis)
++    .function("GetPseudoRoot", &pxr::UsdStage::GetPseudoRoot)
+     .function("GetPrimAtPath", &pxr::UsdStage::GetPrimAtPath)
+     .function("SetDefaultPrim", &pxr::UsdStage::SetDefaultPrim)
+     .function("OverridePrim", &pxr::UsdStage::OverridePrim)

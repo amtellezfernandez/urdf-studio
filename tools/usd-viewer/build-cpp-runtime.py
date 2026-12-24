@@ -44,6 +44,8 @@ def compile_usd():
     pin = LOCK["openUsdCandidate"]
     source = WORK / "OpenUSD"
     checkout(pin, source)
+    run("git", "apply", str(ROOT / "patches/stage-traversal.patch"), cwd=source)
+    run("git", "apply", str(ROOT / "patches/web-instancing.patch"), cwd=source)
     downloads = WORK / "downloads"
     downloads.mkdir()
     for archive in pin["archives"]:
