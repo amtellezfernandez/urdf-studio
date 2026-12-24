@@ -762,7 +762,8 @@ const Index = () => {
       await saveConvertedUrdf(source);
       if (currentSource.current !== nativeRobotSource) return;
       openConvertedUrdf(source);
-      toast.info(result.report.warnings[0]);
+      if (result.report.warnings.length) toast.info(result.report.warnings[0]);
+      else toast.success("Converted USD to editable URDF.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "USD conversion failed.");
     }

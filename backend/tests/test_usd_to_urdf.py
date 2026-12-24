@@ -6,7 +6,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 import pytest
-from pxr import Gf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from backend.services.usd_to_urdf import UsdToUrdfError, convert_usd_to_urdf
 
@@ -134,7 +134,45 @@ def test_inertial_units_and_rotated_child_frame(tmp_path: Path) -> None:
     assert float(tensor.get("izz")) == pytest.approx(5e-7)
 
 
-def test_n220_inertials_match_usd_in_body_coordinates(tmp_path: Path) -> None:
+def test_material_subset_follows_polygon_triangulation_and_display_fallback(tmp_path: Path) -> None:
+    source = tmp_path / "colors.usda"
+    _write_articulation(source)
+    stage = Usd.Stage.Open(str(source))
+    mesh = UsdGeom.Mesh.Define(stage, "/World/Robot/link/mesh")
+    mesh.GetPointsAttr().Set([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0)])
+    mesh.GetFaceVertexCountsAttr().Set([4, 3])
+    mesh.GetFaceVertexIndicesAttr().Set([0, 1, 2, 3, 1, 4, 2])
+    mesh.CreateDisplayColorAttr([(0, 1, 0)])
+    mesh.CreateDisplayOpacityAttr([0.5])
+    UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+    material = UsdShade.Material.Define(stage, "/Red")
+    shader = UsdShade.Shader.Define(stage, "/Red/Surface")
+    shader.CreateIdAttr("UsdPreviewSurface")
+    shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set((1, 0, 0))
+    shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(0.75)
+    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+    subset = UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).CreateMaterialBindSubset("paint", [0])
+    UsdShade.MaterialBindingAPI.Apply(subset.GetPrim()).Bind(material)
+    stage.Save()
+
+    result = convert_usd_to_urdf(source)
+    robot = ET.fromstring(result["urdf"])
+    assert {m.get("name"): m.find("color").get("rgba") for m in robot.findall("material")} == {
+        "displayColor": "0 1 0 0.5", "Red": "1 0 0 0.75",
+    }
+    link = robot.find("link[@name='link']")
+    assert {v.find("material").get("name"): _triangle_count(result, v) for v in link.findall("visual")} == {
+        "displayColor": 1, "Red": 2,
+    }
+    assert _triangle_count(result, link.find("collision")) == 3
+
+
+def _triangle_count(result, element):
+    filename = element.find("geometry/mesh").get("filename")
+    return struct.unpack_from("<I", base64.b64decode(result["meshAssets"][filename]), 80)[0]
+
+
+def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:
     fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/n-220-27-posed.usdz.gz"
     source = tmp_path / "n220.usdz"
     source.write_bytes(gzip.decompress(fixture.read_bytes()))
@@ -143,6 +181,9 @@ def test_n220_inertials_match_usd_in_body_coordinates(tmp_path: Path) -> None:
     assert result["report"]["inertialsConverted"] == 7
     robot = ET.fromstring(result["urdf"])
     assert len(robot.findall("link/inertial")) == 7
+    colors = {m.get("name"): list(map(float, m.find("color").get("rgba").split())) for m in robot.findall("material")}
+    assert len(colors) == 7
+    assert not result["report"]["warnings"]
     child_frames = {}
     for prim in stage.Traverse():
         if prim.IsA(UsdPhysics.RevoluteJoint):
@@ -150,6 +191,24 @@ def test_n220_inertials_match_usd_in_body_coordinates(tmp_path: Path) -> None:
             child_frames[str(joint.GetBody1Rel().GetTargets()[0])] = joint
     for link in robot.findall("link"):
         path = "/n_220_27/" + link.get("name")
+        mesh = next(UsdGeom.Mesh(p) for p in Usd.PrimRange(stage.GetPrimAtPath(path), Usd.TraverseInstanceProxies())
+                    if p.IsA(UsdGeom.Mesh) and "/visuals/" in str(p.GetPath()))
+        binding = UsdShade.MaterialBindingAPI(mesh.GetPrim())
+        remaining = len(mesh.GetFaceVertexCountsAttr().Get())
+        expected = {}
+        for subset in binding.GetMaterialBindSubsets():
+            material, _ = UsdShade.MaterialBindingAPI(subset.GetPrim()).ComputeBoundMaterial()
+            count = len(subset.GetIndicesAttr().Get())
+            expected[material.GetPrim().GetName()] = count
+            remaining -= count
+        if remaining:
+            material, _ = binding.ComputeBoundMaterial()
+            expected[material.GetPrim().GetName()] = remaining
+        actual = {v.find("material").get("name"): _triangle_count(result, v) for v in link.findall("visual")}
+        assert actual == expected
+        for name in actual:
+            material = next(p for p in stage.Traverse() if p.IsA(UsdShade.Material) and p.GetName() == name)
+            assert colors[name] == pytest.approx([*material.GetAttribute("inputs:diffuseColor").Get(), 1])
         mass = UsdPhysics.MassAPI(stage.GetPrimAtPath(path))
         inertial = link.find("inertial")
         assert float(inertial.find("mass").get("value")) == pytest.approx(mass.GetMassAttr().Get())

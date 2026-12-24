@@ -15,6 +15,22 @@ async function loadedPose(page) {
   });
 }
 
+async function linkAppearance(text) {
+  return text.evaluate(el => {
+    const robot = new DOMParser().parseFromString(el.value, "application/xml");
+    const colors = new Map(Array.from(robot.querySelectorAll("robot > material"), material =>
+      [material.getAttribute("name"), material.querySelector("color").getAttribute("rgba").split(/\s+/).map(Number)]
+    ));
+    return Object.fromEntries(Array.from(robot.querySelectorAll("robot > link"), link => {
+      const visuals = Array.from(link.querySelectorAll("visual"), visual => {
+        const name = visual.querySelector("material").getAttribute("name");
+        return { name, rgba: colors.get(name), mesh: visual.querySelector("mesh").getAttribute("filename") };
+      });
+      return [link.getAttribute("name"), { visuals, collision: link.querySelector("collision mesh").getAttribute("filename") }];
+    }));
+  });
+}
+
 async function linkPhysics(text) {
   return text.evaluate(el => {
     const robot = new DOMParser().parseFromString(el.value, "application/xml");
@@ -122,16 +138,29 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   }
   assert.ok(Math.abs(physics.link_4[2] + 0.86462) < 1e-6);
   assert.ok(Math.abs(physics.link_3[9] + 3.169031) < 1e-6);
-  const references = await text.evaluate(el => {
-    const robot = new DOMParser().parseFromString(el.value, "application/xml");
-    return Array.from(robot.querySelectorAll("link"), link =>
-      ["visual", "collision"].map(kind => link.querySelector(kind + " geometry mesh")?.getAttribute("filename"))
-    );
-  });
+  const appearance = await linkAppearance(text);
+  const red = "Finish_Comau_Red__SatinPaint";
+  const satin = "Finish_Comau_Black_001__SatinPaint";
+  const polymer = "Finish_Comau_Black_001__Polymer";
+  const expected = [
+    [red, "S18_Connector_SatinMetal"], [red, "Finish_Comau_Black_006__Polymer", satin],
+    [red], [red, satin], [red, polymer, "COMAU_Black_Paint"], [red, polymer], ["Finish_Comau_Gray__MachinedMetal"],
+  ];
+  const references = new Set();
+  for (const [index, name] of links.entries()) {
+    const { visuals, collision } = appearance[name];
+    assert.deepEqual(visuals.map(v => v.name), expected[index]);
+    references.add(collision);
+    for (const { rgba, mesh } of visuals) {
+      assert.equal(rgba.length, 4);
+      assert.ok(rgba.every(Number.isFinite));
+      references.add(mesh);
+    }
+  }
   const { meshes, pose: savedPose } = await savedMeshes(page);
   assert.deepEqual(savedPose, pose);
-  assert.equal(Object.keys(meshes).length, 7);
-  for (const path of references.flat()) assert.ok(meshes[path]?.[0] > 0, "Missing mesh " + path);
+  assert.deepEqual(new Set(Object.keys(meshes)), references);
+  for (const path of references) assert.ok(meshes[path]?.[0] > 0, "Missing mesh " + path);
   await text.fill(xml.replaceAll('"link_6"', '"tool_flange"'));
   await page.getByRole("button", { name: "Save", exact: true }).last().click();
   await edit.click();
@@ -152,5 +181,7 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   assert.deepEqual((await savedMeshes(page)).meshes, meshes);
   const { link_6, ...remaining } = physics;
   assert.deepEqual(await linkPhysics(text), { ...remaining, tool_flange: link_6 });
+  const { link_6: flange, ...otherLinks } = appearance;
+  assert.deepEqual(await linkAppearance(text), { ...otherLinks, tool_flange: flange });
   await recoveredPreflight;
 });

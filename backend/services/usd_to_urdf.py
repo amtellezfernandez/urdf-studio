@@ -103,7 +103,7 @@ def _add_inertial(link, body, body_to_link, meters, kilograms, gf, physics):
     return True
 
 
-def _mesh_bytes(mesh, transform, scale):
+def _mesh_triangles(mesh, transform, scale):
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     counts = mesh.GetFaceVertexCountsAttr().Get()
     indices = mesh.GetFaceVertexIndicesAttr().Get()
@@ -118,22 +118,98 @@ def _mesh_bytes(mesh, transform, scale):
         raise UsdToUrdfError(f"Invalid mesh coordinates at {mesh.GetPath()}.")
     if (mesh.GetOrientationAttr().Get() == "leftHanded") != (np.linalg.det(matrix[:3, :3]) < 0):
         faces = faces[:, ::-1]
-    triangles = vertices[faces]
+    return vertices[faces], np.repeat(np.arange(len(counts)), np.maximum(np.asarray(counts) - 2, 0))
+
+
+def _mesh_bytes(triangles):
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     lengths = np.linalg.norm(normals, axis=1, keepdims=True)
     # Binary STL stores one normal, three vertices and a two-byte attribute per face.
-    records = np.zeros(len(faces), dtype=[("normal", "<f4", 3), ("vertices", "<f4", (3, 3)), ("attribute", "<u2")])
+    records = np.zeros(len(triangles), dtype=[("normal", "<f4", 3), ("vertices", "<f4", (3, 3)), ("attribute", "<u2")])
     records["normal"] = normals / np.where(lengths == 0, 1, lengths)
     records["vertices"] = triangles
-    return bytes(80) + len(faces).to_bytes(4, "little") + records.tobytes()
+    return bytes(80) + len(triangles).to_bytes(4, "little") + records.tobytes()
 
 
-def _attach_geometry(urdf, bodies, names, frames, scale, usd, geom, physics):
+def _surface_value(shader, name):
+    if not shader:
+        return None
+    attribute = shader.GetInput(name)
+    if not attribute:
+        return None
+    for source in attribute.GetValueProducingAttributes():
+        value = source.Get()
+        if value is not None:
+            return value
+    return None
+
+
+def _visual_material(prim, mesh, shade, warnings):
+    material, _ = shade.MaterialBindingAPI(prim).ComputeBoundMaterial()
+    shader = material.ComputeSurfaceSource()[0] if material else None
+    color = _surface_value(shader, "diffuseColor")
+    opacity = _surface_value(shader, "opacity")
+    if color is None:
+        color = _surface_value(shader, "diffuse_color_constant")
+    if opacity is None:
+        opacity = _surface_value(shader, "opacity_constant")
+    if color is None:
+        colors = mesh.GetDisplayColorPrimvar().ComputeFlattened()
+        if colors and len(colors) == 1:
+            color = colors[0]
+        elif material or colors:
+            warnings.add(f"No constant color for {prim.GetPath()}.")
+    if opacity is None:
+        opacities = mesh.GetDisplayOpacityPrimvar().ComputeFlattened()
+        opacity = opacities[0] if opacities and len(opacities) == 1 else 1.0
+    if color is None and opacity == 1.0:
+        return None
+    rgba = (*color, opacity) if color is not None else (1, 1, 1, opacity)
+    if not all(math.isfinite(v) and 0 <= v <= 1 for v in rgba):
+        warnings.add(f"Invalid material color for {prim.GetPath()}.")
+        return None
+    name = material.GetPrim().GetName() if material else "displayColor"
+    return name, _vector_text(rgba)
+
+
+def _visual_groups(mesh, face_ids, shade, warnings):
+    # Subset indices refer to original polygon faces, before triangulation.
+    subsets = shade.MaterialBindingAPI(mesh.GetPrim()).GetMaterialBindSubsets()
+    assignments = np.full(len(mesh.GetFaceVertexCountsAttr().Get()), -1, dtype=int)
+    groups = {}
+    for index, subset in enumerate(subsets):
+        indices = np.asarray(subset.GetIndicesAttr().Get(), dtype=int)
+        if np.any(indices < 0) or np.any(indices >= len(assignments)) or np.any(assignments[indices] != -1):
+            raise UsdToUrdfError(f"Invalid or overlapping material faces at {subset.GetPath()}.")
+        assignments[indices] = index
+    for index in np.unique(assignments):
+        prim = mesh.GetPrim() if index == -1 else subsets[index].GetPrim()
+        key = _visual_material(prim, mesh, shade, warnings)
+        groups.setdefault(key, []).append(index)
+    for key, indices in groups.items():
+        yield key, np.isin(assignments[face_ids], indices)
+
+
+def _attach_geometry(urdf, bodies, names, frames, scale, usd, geom, physics, shade):
     robot = ET.fromstring(urdf)
     links = {link.get("name"): link for link in robot.findall("link")}
     cache = geom.XformCache()
     assets = {}
     filenames = {}
+    materials = {}
+    warnings = set()
+
+    def add_mesh(link, kind, triangles):
+        data = _mesh_bytes(triangles)
+        digest = hashlib.sha256(data).digest()
+        if digest not in filenames:
+            filename = f"meshes/{link.get('name')}_{len(assets)}.stl"
+            filenames[digest] = filename
+            assets[filename] = base64.b64encode(data).decode("ascii")
+        element = ET.SubElement(link, kind)
+        ET.SubElement(ET.SubElement(element, "geometry"), "mesh", filename=filenames[digest])
+        return element
+
     for path, body in bodies.items():
         link = links[names[path]]
         body_inverse = cache.GetLocalToWorldTransform(body).GetInverse()
@@ -148,26 +224,38 @@ def _attach_geometry(urdf, bodies, names, frames, scale, usd, geom, physics):
             if owner != body:
                 continue
             transform = cache.GetLocalToWorldTransform(prim) * body_inverse * frames[path].GetInverse()
-            data = _mesh_bytes(geom.Mesh(prim), transform, scale)
-            digest = hashlib.sha256(data).digest()
-            if digest not in filenames:
-                filename = f"meshes/{names[path]}_{len(assets)}.stl"
-                filenames[digest] = filename
-                assets[filename] = base64.b64encode(data).decode("ascii")
-            filename = filenames[digest]
+            mesh = geom.Mesh(prim)
+            triangles, face_ids = _mesh_triangles(mesh, transform, scale)
             if prim.HasAPI(physics.CollisionAPI):
-                ET.SubElement(ET.SubElement(link, "collision"), "geometry").append(ET.Element("mesh", filename=filename))
+                add_mesh(link, "collision", triangles)
             if geom.Imageable(prim).ComputePurpose() != "guide" and geom.Imageable(prim).ComputeVisibility() != "invisible":
-                ET.SubElement(ET.SubElement(link, "visual"), "geometry").append(ET.Element("mesh", filename=filename))
+                for key, mask in _visual_groups(mesh, face_ids, shade, warnings):
+                    if not mask.any():
+                        continue
+                    visual = add_mesh(link, "visual", triangles[mask])
+                    if key is None:
+                        continue
+                    if key not in materials:
+                        name, rgba = key
+                        unique = name
+                        suffix = 2
+                        while unique in materials.values():
+                            unique = f"{name}_{suffix}"
+                            suffix += 1
+                        materials[key] = unique
+                        definition = ET.Element("material", name=unique)
+                        ET.SubElement(definition, "color", rgba=rgba)
+                        robot.insert(len(materials) - 1, definition)
+                    ET.SubElement(visual, "material", name=materials[key])
     if assets:
         ET.indent(robot)
         urdf = ET.tostring(robot, encoding="unicode")
-    return urdf, assets
+    return urdf, assets, sorted(warnings)
 
 
 def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     try:
-        Gf, _Sdf, Usd, UsdGeom, UsdPhysics, _UsdShade, _Vt = _require_pxr()
+        Gf, _Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, _Vt = _require_pxr()
     except WorldUsdInterchangeError as exc:
         raise UsdToUrdfError(str(exc)) from exc
 
@@ -317,8 +405,9 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     ET.indent(robot)
     urdf = ET.tostring(robot, encoding="unicode")
 
-    urdf, assets = _attach_geometry(urdf, links_by_path, link_names, frames, meters_per_unit, Usd, UsdGeom, UsdPhysics)
-    warnings = ["USD materials were not converted."]
+    urdf, assets, warnings = _attach_geometry(
+        urdf, links_by_path, link_names, frames, meters_per_unit, Usd, UsdGeom, UsdPhysics, UsdShade
+    )
     if missing_inertials:
         warnings.insert(0, "Incomplete mass or inertia data for: " + ", ".join(missing_inertials))
     if not assets:
