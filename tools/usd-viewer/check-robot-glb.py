@@ -61,7 +61,7 @@ def read_blender():
     transforms = {}
     colors = {}
     for link in bpy.context.scene.objects:
-        if link.type != "EMPTY" or "joint_name" in link:
+        if link.type != "EMPTY" or "joint_name" in link or link.hide_select:
             continue
         transforms[link.name] = basis.T @ np.array(link.matrix_world) @ basis
         colors[link.name] = {}
@@ -285,6 +285,44 @@ def check_rig(path, joints, mimics):
     print("Mimic drivers survived reopening the Blender file")
 
 
+def check_limits(urdf, joints):
+    import bpy
+    from mathutils import Matrix
+
+    objects = bpy.context.scene.objects
+    for joint in ET.fromstring(urdf).findall("joint"):
+        if joint.get("type") != "revolute":
+            continue
+        name = joint.get("name")
+        parent, child, _, value, _, _ = joints[name]
+        control = objects[name]
+        limit = joint.find("limit")
+        assert control.lock_rotation[:] == (True, True, False)
+        assert control.rotation_euler.z == 0
+        initial = objects[child].matrix_world.copy()
+        pivot = control.matrix_world.copy()
+        for key, direction in (("lower", -1), ("upper", 1)):
+            bound = float(limit.get(key))
+            assert control[key] == bound
+            travel = bound - value
+            target = pivot @ Matrix.Rotation(travel, 4, "Z") @ pivot.inverted() @ initial
+            control.rotation_euler.z = travel + direction * 0.25
+            bpy.context.view_layer.update()
+            np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} {key}")
+            control.rotation_euler.z = travel - direction * 0.05
+            bpy.context.view_layer.update()
+            bpy.ops.object.select_all(action="DESELECT")
+            control.select_set(True)
+            bpy.context.view_layer.objects.active = control
+            bpy.ops.transform.rotate(value=-direction * 0.1, orient_axis="Z", orient_type="LOCAL")
+            bpy.context.view_layer.update()
+            np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} {key} tool")
+            control.rotation_euler.z = 0
+            bpy.context.view_layer.update()
+        np.testing.assert_allclose(objects[child].matrix_world, initial, atol=1e-5)
+        print(f"{name}: verified stops at {limit.get('lower')} and {limit.get('upper')} rad")
+
+
 def check_motion(joints, follow, *, use_rotate_tool=False):
     import bpy
     from mathutils import Matrix
@@ -294,8 +332,8 @@ def check_motion(joints, follow, *, use_rotate_tool=False):
     assert set(controls) == set(joints)
     for name, (parent, child, kind, value, _, _) in joints.items():
         control = controls[name]
-        assert control.type == "EMPTY" and control.parent == objects[parent]
-        assert objects[child].parent == control
+        assert control.type == "EMPTY" and control in objects[parent].children_recursive
+        assert objects[child] in control.children_recursive
         assert not control.hide_select and control.visible_get()
         np.testing.assert_allclose(control["joint_position"], value, atol=1e-6)
         original = control.matrix_basis.copy()
@@ -366,6 +404,7 @@ if __name__ == "__main__":
     if "--blend" in sys.argv:
         print(f"Checking native Blender file {path.name}")
         check_appearance(None, expected)
+        check_limits(expected["urdf"], joints)
         check_motion(joints, expected.get("follow"), use_rotate_tool=True)
         sys.exit(0)
     tree, binary = read_glb(path)

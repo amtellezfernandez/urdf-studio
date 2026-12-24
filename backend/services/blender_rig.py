@@ -1,4 +1,5 @@
 """Build a self-contained Blender file from a Studio GLB in a background process."""
+import math
 import sys
 from pathlib import Path
 
@@ -6,12 +7,47 @@ import bpy
 from mathutils import Matrix
 
 
-def install_mimic_drivers(objects):
+def drive_z(obj, channel, source, source_channel, expression):
+    driver = obj.driver_add(channel, 2).driver
+    variable = driver.variables.new()
+    variable.name = "travel"
+    variable.type = "SINGLE_PROP"
+    target = variable.targets[0]
+    target.id = source
+    target.data_path = f"{source_channel}[2]"
+    driver.expression = expression
+
+
+def limit_rotation(control):
+    # Travel is relative to the exported pose, while URDF limits are absolute.
+    position = control["joint_position"]
+    lower = control.get("lower", -math.inf) - position
+    upper = control.get("upper", math.inf) - position
+    # Blender's Limit Rotation wraps at pi. Use the unwrapped Euler input
+    # and correct only excess travel on the child to avoid a dependency cycle.
+    expression = "travel"
+    if math.isfinite(lower):
+        expression = f"max({expression},{lower!r})"
+    if math.isfinite(upper):
+        expression = f"min({expression},{upper!r})"
+    link = control.children[0]
+    stop = bpy.data.objects.new(f"{control.name} stop", None)
+    control.users_collection[0].objects.link(stop)
+    stop.parent = control
+    stop.hide_select = True
+    stop.empty_display_size = 0.001
+    link.parent = stop
+    drive_z(stop, "rotation_euler", control, "rotation_euler", f"{expression}-travel")
+
+
+def install_joint_controls(objects):
     controls = {obj["joint_name"]: obj for obj in objects if "joint_name" in obj}
     followers = {name: obj["mimic"] for name, obj in controls.items() if "mimic" in obj}
     coupled = set(followers) | {mimic["joint"] for mimic in followers.values()}
+    bounded = {name for name, obj in controls.items()
+               if obj["joint_type"] == "revolute" and ("lower" in obj or "upper" in obj)}
     channels = {}
-    for name in coupled:
+    for name in coupled | bounded:
         control = controls[name]
         # Replace the portable playback clip with a zeroed control at the saved
         # pose. The offset is already in that pose, so drivers use only deltas.
@@ -31,17 +67,13 @@ def install_mimic_drivers(objects):
         control.lock_location = (True, True, not sliding or name in followers)
         control.lock_rotation = (True, True, sliding or name in followers)
         control.lock_scale = (True, True, True)
+        if name in bounded and name not in followers:
+            limit_rotation(control)
 
     for name, mimic in followers.items():
         source = mimic["joint"]
-        driver = controls[name].driver_add(channels[name], 2).driver
-        variable = driver.variables.new()
-        variable.name = "travel"
-        variable.type = "SINGLE_PROP"
-        target = variable.targets[0]
-        target.id = controls[source]
-        target.data_path = f"{channels[source]}[2]"
-        driver.expression = f"travel * {float(mimic['multiplier'])!r}"
+        drive_z(controls[name], channels[name], controls[source], channels[source],
+                f"travel * {float(mimic['multiplier'])!r}")
     if followers:
         bpy.ops.object.select_all(action="DESELECT")
         active = next(obj for name, obj in controls.items() if name in coupled and name not in followers)
@@ -59,7 +91,7 @@ def import_robot(path):
     # glTF time zero is Blender frame zero. The current frame can be mid-clip.
     scene.frame_set(0)
     try:
-        install_mimic_drivers([obj for obj in bpy.data.objects if obj not in existing])
+        install_joint_controls([obj for obj in bpy.data.objects if obj not in existing])
     finally:
         scene.frame_set(frame)
 
