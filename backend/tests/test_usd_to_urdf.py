@@ -1,8 +1,11 @@
 import base64
+import gzip
 from pathlib import Path
 import struct
 from xml.etree import ElementTree as ET
 
+import numpy as np
+import pytest
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
 from backend.services.usd_to_urdf import UsdToUrdfError, convert_usd_to_urdf
@@ -101,3 +104,62 @@ def test_joint_root_converts_mesh_in_child_frame_and_scales_limits(tmp_path: Pat
     data = base64.b64decode(result["meshAssets"][filename])
     assert struct.unpack_from("<I", data, 80) == (1,)
     assert abs(struct.unpack_from("<f", data, 96)[0] - 0.01) < 1e-8
+
+
+def test_inertial_units_and_rotated_child_frame(tmp_path: Path) -> None:
+    source = tmp_path / "units.usda"
+    _write_articulation(source)
+    stage = Usd.Stage.Open(str(source))
+    UsdGeom.SetStageMetersPerUnit(stage, 0.01)
+    UsdPhysics.SetStageKilogramsPerUnit(stage, 0.001)
+    joint = UsdPhysics.Joint.Get(stage, "/World/Robot/hinge")
+    joint.GetLocalPos1Attr().Set(Gf.Vec3f(2, 0, 0))
+    joint.GetLocalRot1Attr().Set(Gf.Quatf(0, 1, 0, 0))
+    mass = UsdPhysics.MassAPI.Apply(stage.GetPrimAtPath("/World/Robot/link"))
+    mass.GetMassAttr().Set(2000)
+    mass.GetCenterOfMassAttr().Set(Gf.Vec3f(3, 4, 5))
+    mass.GetDiagonalInertiaAttr().Set(Gf.Vec3f(2, 4, 5))
+    mass.GetPrincipalAxesAttr().Set(Gf.Quatf(0.92387953, 0, 0, 0.38268343))
+    stage.Save()
+    result = convert_usd_to_urdf(source)
+    robot = ET.fromstring(result["urdf"])
+    assert robot.find("link[@name='base']/inertial") is None
+    assert result["report"]["inertialsConverted"] == 1
+    inertial = robot.find("link[@name='link']/inertial")
+    assert float(inertial.find("mass").get("value")) == 2
+    assert list(map(float, inertial.find("origin").get("xyz").split())) == pytest.approx([0.01, -0.04, -0.05])
+    tensor = inertial.find("inertia")
+    assert float(tensor.get("ixy")) == pytest.approx(1e-7)
+    assert float(tensor.get("ixx")) == pytest.approx(3e-7)
+    assert float(tensor.get("izz")) == pytest.approx(5e-7)
+
+
+def test_n220_inertials_match_usd_in_body_coordinates(tmp_path: Path) -> None:
+    fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/n-220-27-posed.usdz.gz"
+    source = tmp_path / "n220.usdz"
+    source.write_bytes(gzip.decompress(fixture.read_bytes()))
+    stage = Usd.Stage.Open(str(source))
+    result = convert_usd_to_urdf(source)
+    assert result["report"]["inertialsConverted"] == 7
+    robot = ET.fromstring(result["urdf"])
+    assert len(robot.findall("link/inertial")) == 7
+    child_frames = {}
+    for prim in stage.Traverse():
+        if prim.IsA(UsdPhysics.RevoluteJoint):
+            joint = UsdPhysics.Joint(prim)
+            child_frames[str(joint.GetBody1Rel().GetTargets()[0])] = joint
+    for link in robot.findall("link"):
+        path = "/n_220_27/" + link.get("name")
+        mass = UsdPhysics.MassAPI(stage.GetPrimAtPath(path))
+        inertial = link.find("inertial")
+        assert float(inertial.find("mass").get("value")) == pytest.approx(mass.GetMassAttr().Get())
+        center = Gf.Vec3d(*map(float, inertial.find("origin").get("xyz").split()))
+        joint = child_frames.get(path)
+        rotation = Gf.Rotation(Gf.Quatd(joint.GetLocalRot1Attr().Get())) if joint else Gf.Rotation()
+        offset = Gf.Vec3d(joint.GetLocalPos1Attr().Get()) if joint else Gf.Vec3d(0)
+        np.testing.assert_allclose(rotation.TransformDir(center) + offset, mass.GetCenterOfMassAttr().Get(), atol=1e-8)
+        inertia = inertial.find("inertia")
+        tensor = np.array([[float(inertia.get("i" + "".join(sorted(a + b)))) for b in "xyz"] for a in "xyz"])
+        axes = Gf.Rotation(Gf.Quatd(mass.GetPrincipalAxesAttr().Get()).GetNormalized())
+        basis = np.array([rotation.GetInverse().TransformDir(axes.TransformDir(Gf.Vec3d.Axis(i))) for i in range(3)])
+        np.testing.assert_allclose(basis @ tensor @ basis.T, np.diag(mass.GetDiagonalInertiaAttr().Get()), atol=1e-6)

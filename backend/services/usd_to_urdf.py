@@ -72,6 +72,37 @@ def _joint_frame(gf, position, rotation):
     return frame
 
 
+def _add_inertial(link, body, body_to_link, meters, kilograms, gf, physics):
+    if not body.HasAPI(physics.MassAPI):
+        return False
+    properties = physics.MassAPI(body)
+    mass = properties.GetMassAttr().Get()
+    diagonal = np.asarray(properties.GetDiagonalInertiaAttr().Get(), dtype=float)
+    center = np.asarray(properties.GetCenterOfMassAttr().Get(), dtype=float)
+    axes = properties.GetPrincipalAxesAttr().Get()
+    # OpenUSD uses zero mass/diagonal and an infinite center for unspecified values.
+    if (not math.isfinite(mass) or mass <= 0 or not np.isfinite(center).all()
+            or not np.isfinite(diagonal).all() or np.any(diagonal < 0) or not diagonal.any()
+            or not math.isfinite(axes.GetLength()) or axes.GetLength() == 0):
+        return False
+
+    com = body_to_link.Transform(gf.Vec3d(*center)) * meters
+    # Gf uses row vectors. Rotate principal moments into the URDF link axes,
+    # keeping the tensor about the center of mass.
+    principal_to_body = gf.Matrix4d(1).SetRotate(gf.Quatd(axes).GetNormalized())
+    rotation = np.asarray(principal_to_body * body_to_link)[:3, :3]
+    tensor = rotation.T @ np.diag(diagonal) @ rotation * (kilograms * meters**2)
+    inertial = ET.SubElement(link, "inertial")
+    ET.SubElement(inertial, "origin", xyz=_vector_text(com), rpy="0 0 0")
+    ET.SubElement(inertial, "mass", value=f"{mass * kilograms:.9g}")
+    ET.SubElement(inertial, "inertia", {
+        f"i{axis}{other}": f"{tensor[i, j]:.9g}"
+        for i, axis in enumerate("xyz")
+        for j, other in enumerate("xyz") if j >= i
+    })
+    return True
+
+
 def _mesh_bytes(mesh, transform, scale):
     points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
     counts = mesh.GetFaceVertexCountsAttr().Get()
@@ -266,8 +297,13 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
         raise UsdToUrdfError("USD link names must be unique after conversion.")
     if len({joint["name"] for joint in joints}) != len(joints):
         raise UsdToUrdfError("USD joint names must be unique after conversion.")
-    for name in link_names.values():
-        ET.SubElement(robot, "link", name=name)
+    kilograms_per_unit = UsdPhysics.GetStageKilogramsPerUnit(stage)
+    missing_inertials = []
+    for path, name in link_names.items():
+        link = ET.SubElement(robot, "link", name=name)
+        if not _add_inertial(link, links_by_path[path], frames[path].GetInverse(),
+                             meters_per_unit, kilograms_per_unit, Gf, UsdPhysics):
+            missing_inertials.append(name)
     for joint in joints:
         node = ET.SubElement(robot, "joint", name=joint["name"], type=joint["type"])
         ET.SubElement(node, "parent", link=link_names[joint["parent"]])
@@ -282,7 +318,9 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
     urdf = ET.tostring(robot, encoding="unicode")
 
     urdf, assets = _attach_geometry(urdf, links_by_path, link_names, frames, meters_per_unit, Usd, UsdGeom, UsdPhysics)
-    warnings = ["Mass, inertia and materials were not converted."]
+    warnings = ["USD materials were not converted."]
+    if missing_inertials:
+        warnings.insert(0, "Incomplete mass or inertia data for: " + ", ".join(missing_inertials))
     if not assets:
         warnings.insert(0, "No supported mesh geometry was found. The URDF contains only links and joints.")
     if unsupported_joint_types:
@@ -294,6 +332,7 @@ def convert_usd_to_urdf(usd_path: str | Path) -> dict[str, Any]:
         "jointScales": {joint["path"]: meters_per_unit for joint in joints if joint["type"] == "prismatic"},
         "report": {
             "linksConverted": len(links_by_path),
+            "inertialsConverted": len(links_by_path) - len(missing_inertials),
             "jointsConverted": len(joints),
             "warnings": warnings,
             "source": str(usd_path),

@@ -15,6 +15,24 @@ async function loadedPose(page) {
   });
 }
 
+async function linkPhysics(text) {
+  return text.evaluate(el => {
+    const robot = new DOMParser().parseFromString(el.value, "application/xml");
+    return Object.fromEntries(Array.from(robot.querySelectorAll("robot > link"), link => {
+      const inertial = link.querySelector("inertial");
+      const origin = inertial.querySelector("origin");
+      const tensor = inertial.querySelector("inertia");
+      const values = [
+        Number(inertial.querySelector("mass").getAttribute("value")),
+        ...origin.getAttribute("xyz").split(/\s+/).map(Number),
+        ...origin.getAttribute("rpy").split(/\s+/).map(Number),
+        ...["ixx", "ixy", "ixz", "iyy", "iyz", "izz"].map(key => Number(tensor.getAttribute(key))),
+      ];
+      return [link.getAttribute("name"), values];
+    }));
+  });
+}
+
 function waitForPreflight(page) {
   const endpoints = ["frame-preflight", "generate-physics/preflight"];
   return Promise.all(endpoints.map(async endpoint => {
@@ -93,6 +111,17 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   });
   assert.deepEqual(links, ["base_link", "link_1", "link_2", "link_3", "link_4", "link_5", "link_6"]);
   const xml = await text.inputValue();
+  const physics = await linkPhysics(text);
+  const masses = [170.233978, 482.102081, 141.404327, 233.697067, 111.515762, 42.6570015, 0.100000001];
+  for (const [index, name] of links.entries()) {
+    const values = physics[name];
+    assert.equal(values.length, 13);
+    assert.ok(values.every(Number.isFinite));
+    assert.ok(Math.abs(values[0] - masses[index]) < 1e-6);
+    assert.ok([7, 10, 12].every(i => values[i] > 0));
+  }
+  assert.ok(Math.abs(physics.link_4[2] + 0.86462) < 1e-6);
+  assert.ok(Math.abs(physics.link_3[9] + 3.169031) < 1e-6);
   const references = await text.evaluate(el => {
     const robot = new DOMParser().parseFromString(el.value, "application/xml");
     return Array.from(robot.querySelectorAll("link"), link =>
@@ -121,5 +150,7 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   await edit.click();
   assert.match(await text.inputValue(), /<link name="tool_flange"/);
   assert.deepEqual((await savedMeshes(page)).meshes, meshes);
+  const { link_6, ...remaining } = physics;
+  assert.deepEqual(await linkPhysics(text), { ...remaining, tool_flange: link_6 });
   await recoveredPreflight;
 });
