@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+_SPLIT_MAPS = "URDF_STUDIO_split_maps"
+
 
 def texture_inputs(shader, shade):
     """Follow shader connections, including inputs forwarded through a material."""
@@ -86,10 +88,6 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
             index = next((i for i, uv in enumerate(uv_sets) if np.array_equal(coords, uv)), len(uv_sets))
             if index == 4:
                 raise ValueError("Studio supports up to four UV sets per visual")
-            # glTF combines these pairs in one image with one coordinate set.
-            partner = {"opacity": "diffuseColor", "metallic": "roughness"}.get(slot)
-            if partner in uv_indices and uv_indices[partner] != index:
-                raise ValueError(f"{partner} and {slot} must share UVs in a packed glTF texture")
             path = str(node.GetPath())
             if path not in images:
                 images[path] = _image(node, root)
@@ -108,6 +106,19 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
     if not channels:
         return None
 
+    # Keep standard glTF packing when the paired maps share coordinates.
+    # Otherwise embed the independent scalar maps for Studio's GLTFLoader.
+    separate = {}
+    for slot, partner, key in (
+        ("opacity", "diffuseColor", "opacityTexture"),
+        ("metallic", "roughness", "metallicTexture"),
+    ):
+        if slot in uv_indices and partner in uv_indices and uv_indices[slot] != uv_indices[partner]:
+            scalar = channels.pop(slot)
+            black = Image.new("L", scalar.size)
+            rgb = (black, scalar, black) if slot == "opacity" else (black, black, scalar)
+            separate[key] = (Image.merge("RGB", rgb), uv_indices[slot])
+
     base = channels.get("diffuseColor")
     if "opacity" in channels:
         alpha = channels["opacity"]
@@ -124,9 +135,9 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
         name=name, baseColorTexture=base, normalTexture=channels.get("normal"),
         emissiveTexture=channels.get("emissiveColor"), occlusionTexture=channels.get("occlusion"),
         metallicRoughnessTexture=packed, doubleSided=bool(mesh.GetDoubleSidedAttr().Get()),
-        metallicFactor=1.0 if "metallic" in channels else 0.0, roughnessFactor=1.0,
+        metallicFactor=1.0 if "metallic" in uv_indices else 0.0, roughnessFactor=1.0,
         emissiveFactor=[1, 1, 1] if "emissiveColor" in channels else None,
-        alphaMode="BLEND" if "opacity" in channels or rgba[3] < 1 else "OPAQUE",
+        alphaMode="BLEND" if "opacity" in uv_indices or rgba[3] < 1 else "OPAQUE",
     )
     # Each corner needs its own UV, even when adjacent faces share a position.
     vertices = triangles.reshape(-1, 3)
@@ -140,6 +151,22 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
         extra = uv.reshape(-1, 2).astype(np.float32)
         extra[:, 1] = 1 - extra[:, 1]
         model.vertex_attributes[f"_TEXCOORD_{index}"] = extra
+
+    def embed_separate_maps(buffers, tree):
+        if not separate:
+            return
+        extension = {}
+        for key, (image, channel) in separate.items():
+            stream = BytesIO()
+            image.save(stream, format="PNG")
+            data = stream.getvalue()
+            view = len(buffers)
+            buffers[key] = data + bytes(-len(data) % 4)
+            tree["images"].append({"bufferView": view, "mimeType": "image/png"})
+            tree["textures"].append({"source": len(tree["images"]) - 1})
+            extension[key] = {"index": len(tree["textures"]) - 1, "texCoord": channel}
+        tree["materials"][0].setdefault("extensions", {})[_SPLIT_MAPS] = extension
+        tree.setdefault("extensionsUsed", []).append(_SPLIT_MAPS)
 
     def set_material(tree):
         attributes = tree["meshes"][0]["primitives"][0]["attributes"]
@@ -158,4 +185,6 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
             if key in target:
                 target[key]["texCoord"] = next(uv_indices[slot] for slot in slots if slot in uv_indices)
 
-    return trimesh.exchange.gltf.export_glb(model, include_normals=True, tree_postprocessor=set_material)
+    return trimesh.exchange.gltf.export_glb(
+        model, include_normals=True, buffer_postprocessor=embed_separate_maps, tree_postprocessor=set_material,
+    )

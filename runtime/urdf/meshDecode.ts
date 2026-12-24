@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ColladaLoader, GLTFLoader, OBJLoader, STLLoader } from "three-stdlib";
+import { ColladaLoader, GLTFLoader, OBJLoader, STLLoader, type GLTF } from "three-stdlib";
 import { createWorkerTaskBroker } from "@/shared/lib/workerTaskRunner";
 import { createLruCache, hashString } from "@/shared/lib/cache";
 import type { MeshFiles } from "@/shared/types/feature";
@@ -313,6 +313,28 @@ const decodeMeshInWorker = async (
   }
 };
 
+// The standard loader assigns the packed metallic/roughness texture to both
+// slots. Restore independent maps after that assignment has completed.
+const restoreSplitMaps = async ({ scene, parser }: GLTF) => {
+  const materials = new Set<THREE.MeshStandardMaterial>();
+  scene.traverse(node => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const entries = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of entries) {
+      if (material instanceof THREE.MeshStandardMaterial && material.userData.gltfExtensions?.URDF_STUDIO_split_maps) {
+        materials.add(material);
+      }
+    }
+  });
+  await Promise.all(Array.from(materials, async material => {
+    const maps = material.userData.gltfExtensions.URDF_STUDIO_split_maps;
+    if (maps.opacityTexture) await parser.assignTexture(material, "alphaMap", maps.opacityTexture);
+    if (maps.metallicTexture) await parser.assignTexture(material, "metalnessMap", maps.metallicTexture);
+    material.needsUpdate = true;
+  }));
+};
+
 const decodeMeshOnMainThread = async (
   arrayBuffer: ArrayBuffer,
   extension: string,
@@ -355,10 +377,11 @@ const decodeMeshOnMainThread = async (
       const loader = new GLTFLoader(manager);
       const parseInput =
         extension === "gltf" ? gltfText ?? new TextDecoder().decode(arrayBuffer) : arrayBuffer;
-      const scene = await new Promise<THREE.Group>((resolve, reject) => {
-        loader.parse(parseInput, "", (result) => resolve(result.scene), (error) => reject(error));
-      });
-      return buildSceneTemplateResult(scene, extension);
+      const result = await loader.parseAsync(parseInput, "");
+      if (result.parser.json.extensionsUsed?.includes("URDF_STUDIO_split_maps")) {
+        await restoreSplitMaps(result);
+      }
+      return buildSceneTemplateResult(result.scene, extension);
     }
 
     if (extension === "obj") {

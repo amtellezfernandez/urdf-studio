@@ -229,19 +229,46 @@ def test_distinct_uv_sets_are_shared_by_maps_using_the_same_coordinates(tmp_path
     surface.CreateInput("opacity", Sdf.ValueTypeNames.Float).ConnectToSource(normal.ConnectableAPI(), "a")
     stage.Save()
     result = convert_usd_to_urdf(source)
-    assert any("Skipped opacity texture" in warning for warning in result["report"]["warnings"])
+    assert not any("Skipped opacity texture" in warning for warning in result["report"]["warnings"])
     glb = next(base64.b64decode(data) for name, data in result["meshAssets"].items() if name.endswith(".glb"))
     length = struct.unpack_from("<I", glb, 12)[0]
     tree = json.loads(glb[20:20 + length])
     material = tree["materials"][0]
     assert material["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] == 0
     assert material["normalTexture"]["texCoord"] == material["occlusionTexture"]["texCoord"] == 1
+    assert material["extensions"]["URDF_STUDIO_split_maps"]["opacityTexture"]["texCoord"] == 1
     attributes = tree["meshes"][0]["primitives"][0]["attributes"]
     assert {key for key in attributes if "TEXCOORD" in key} == {"TEXCOORD_0", "TEXCOORD_1"}
     accessor = tree["accessors"][attributes["TEXCOORD_1"]]
     view = tree["bufferViews"][accessor["bufferView"]]
     start = 28 + length + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
     assert struct.unpack_from("<12f", glb, start) == (0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1)
+
+
+def test_split_maps_keep_distinct_uvs_and_scalar_channels() -> None:
+    from PIL import Image
+
+    fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/split-maps-arm.usdz"
+    result = convert_usd_to_urdf(fixture)
+    assert not any("Skipped" in warning for warning in result["report"]["warnings"])
+    glb = next(base64.b64decode(data) for name, data in result["meshAssets"].items() if name.endswith(".glb"))
+    length = struct.unpack_from("<I", glb, 12)[0]
+    tree = json.loads(glb[20:20 + length])
+    material = tree["materials"][0]
+    pbr = material["pbrMetallicRoughness"]
+    split = material["extensions"]["URDF_STUDIO_split_maps"]
+    assert "URDF_STUDIO_split_maps" in tree["extensionsUsed"]
+    assert material["alphaMode"] == "BLEND"
+    assert pbr["metallicFactor"] == 1
+    assert pbr["baseColorTexture"]["texCoord"] == pbr["metallicRoughnessTexture"]["texCoord"] == 0
+    for key, uv, channel, expected in (("opacityTexture", 1, 1, [255, 0]), ("metallicTexture", 2, 2, [0, 220])):
+        texture = split[key]
+        assert texture["texCoord"] == uv
+        image = tree["images"][tree["textures"][texture["index"]]["source"]]
+        view = tree["bufferViews"][image["bufferView"]]
+        start = 28 + length + view["byteOffset"]
+        pixels = Image.open(BytesIO(glb[start:start + view["byteLength"]]))
+        assert [pixels.getpixel((x, 0))[channel] for x in (0, 15)] == expected
 
 
 def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:
