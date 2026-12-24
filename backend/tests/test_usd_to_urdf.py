@@ -261,14 +261,37 @@ def test_split_maps_keep_distinct_uvs_and_scalar_channels() -> None:
     assert material["alphaMode"] == "BLEND"
     assert pbr["metallicFactor"] == 1
     assert pbr["baseColorTexture"]["texCoord"] == pbr["metallicRoughnessTexture"]["texCoord"] == 0
-    for key, uv, channel, expected in (("opacityTexture", 1, 1, [255, 0]), ("metallicTexture", 2, 2, [0, 220])):
-        texture = split[key]
-        assert texture["texCoord"] == uv
+    def embedded_image(texture):
         image = tree["images"][tree["textures"][texture["index"]]["source"]]
         view = tree["bufferViews"][image["bufferView"]]
         start = 28 + length + view["byteOffset"]
-        pixels = Image.open(BytesIO(glb[start:start + view["byteLength"]]))
+        return Image.open(BytesIO(glb[start:start + view["byteLength"]]))
+
+    color = embedded_image(pbr["baseColorTexture"])
+    assert color.getpixel((4, 4)) == (255, 0, 0, 0)
+    assert color.getpixel((4, 12)) == (0, 0, 255, 255)
+    packed = embedded_image(pbr["metallicRoughnessTexture"])
+    assert packed.getpixel((4, 4)) == (255, 180, 220)
+    assert packed.getpixel((12, 4)) == (255, 240, 0)
+    for key, uv, channel, expected in (("opacityTexture", 1, 1, [255, 0]), ("metallicTexture", 2, 2, [0, 220])):
+        texture = split[key]
+        assert texture["texCoord"] == uv
+        pixels = embedded_image(texture)
         assert [pixels.getpixel((x, 0))[channel] for x in (0, 15)] == expected
+
+
+def test_overlapping_uv_islands_bake_to_separate_tiles() -> None:
+    from PIL import Image
+    from backend.services.usd_texture_bake import bake_pair
+
+    primary = np.array([[[0., 0.], [1., 0.], [0., 1.]]] * 2)
+    secondary = np.array([[[0.25, 0.5]] * 3, [[0.75, 0.5]] * 3])
+    mask = Image.fromarray(np.array([[0, 255]], dtype=np.uint8))
+    _, baked, uv = bake_pair(primary, secondary, Image.new("RGB", (2, 2)), mask)
+    assert uv[0, :, 0].max() < uv[1, :, 0].min()
+    for triangle, expected in zip(uv, (0, 255)):
+        u, v = triangle.mean(axis=0)
+        assert baked.getpixel((int(u * baked.width), int((1 - v) * baked.height))) == expected
 
 
 def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:

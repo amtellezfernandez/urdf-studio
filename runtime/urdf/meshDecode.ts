@@ -329,6 +329,11 @@ const restoreSplitMaps = async ({ scene, parser }: GLTF) => {
   });
   await Promise.all(Array.from(materials, async material => {
     const maps = material.userData.gltfExtensions.URDF_STUDIO_split_maps;
+    if (maps.colorTexture) {
+      await parser.assignTexture(material, "map", maps.colorTexture);
+      if (material.map) material.map.colorSpace = THREE.SRGBColorSpace;
+    }
+    if (maps.roughnessTexture) await parser.assignTexture(material, "roughnessMap", maps.roughnessTexture);
     if (maps.opacityTexture) await parser.assignTexture(material, "alphaMap", maps.opacityTexture);
     if (maps.metallicTexture) await parser.assignTexture(material, "metalnessMap", maps.metallicTexture);
     material.needsUpdate = true;

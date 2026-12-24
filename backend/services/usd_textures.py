@@ -106,18 +106,28 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
     if not channels:
         return None
 
-    # Keep standard glTF packing when the paired maps share coordinates.
-    # Otherwise embed the independent scalar maps for Studio's GLTFLoader.
+    # Standard viewers read baked pairs. Studio can still use the original maps.
     separate = {}
-    for slot, partner, key in (
-        ("opacity", "diffuseColor", "opacityTexture"),
-        ("metallic", "roughness", "metallicTexture"),
+    packed_uv = dict(uv_indices)
+    for slot, partner, key, original in (
+        ("opacity", "diffuseColor", "opacityTexture", "colorTexture"),
+        ("metallic", "roughness", "metallicTexture", "roughnessTexture"),
     ):
         if slot in uv_indices and partner in uv_indices and uv_indices[slot] != uv_indices[partner]:
-            scalar = channels.pop(slot)
+            from backend.services.usd_texture_bake import bake_pair
+
+            scalar = channels[slot]
+            source = channels[partner]
             black = Image.new("L", scalar.size)
             rgb = (black, scalar, black) if slot == "opacity" else (black, black, scalar)
             separate[key] = (Image.merge("RGB", rgb), uv_indices[slot])
+            separate[original] = (source.convert("RGB"), uv_indices[partner])
+            primary = uv_sets[uv_indices[partner]]
+            first, second, coords = bake_pair(primary, uv_sets[uv_indices[slot]], source, scalar)
+            channels[partner], channels[slot] = first, second
+            if coords is not primary:
+                packed_uv[partner] = len(uv_sets)
+                uv_sets.append(coords)
 
     base = channels.get("diffuseColor")
     if "opacity" in channels:
@@ -183,7 +193,7 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
             (exported, "occlusionTexture", ("occlusion",)),
         ):
             if key in target:
-                target[key]["texCoord"] = next(uv_indices[slot] for slot in slots if slot in uv_indices)
+                target[key]["texCoord"] = next(packed_uv[slot] for slot in slots if slot in packed_uv)
 
     return trimesh.exchange.gltf.export_glb(
         model, include_normals=True, buffer_postprocessor=embed_separate_maps, tree_postprocessor=set_material,
