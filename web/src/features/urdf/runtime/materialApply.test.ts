@@ -36,6 +36,19 @@ const expectMeshColor = (mesh: THREE.Mesh, expected: [number, number, number]) =
 };
 
 describe("applyUrdfVisualMaterials", () => {
+  it("preserves embedded maps when a textured visual also has a URDF color", () => {
+    const { root, mesh } = createTestScene(`
+      <robot><link name="arm"><visual>
+        <geometry><mesh filename="arm.glb"/></geometry>
+        <material name="paint"><color rgba="1 1 1 1"/></material>
+      </visual></link></robot>
+    `);
+    const map = new THREE.Texture();
+    mesh.material = new THREE.MeshStandardMaterial({ map });
+    applyUrdfVisualMaterials(root);
+    expect(mesh.material.map).toBe(map);
+  });
+
   it("resolves named robot-level materials referenced from visual nodes", () => {
     const { root, mesh } = createTestScene(`
       <robot name="named_material_robot">

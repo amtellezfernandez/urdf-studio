@@ -747,7 +747,7 @@ const Index = () => {
       if (!response.ok || !result.urdf) throw new Error(result.detail || "USD conversion failed.");
       if (currentSource.current !== nativeRobotSource) return;
       const meshFiles = Object.fromEntries(Object.entries<string>(result.meshAssets).map(([path, base64Content]) =>
-        [path, base64ToBlob({ base64Content, mimeType: "model/stl" })]
+        [path, base64ToBlob({ base64Content, mimeType: path.endsWith(".glb") ? "model/gltf-binary" : "model/stl" })]
       ));
       const values = useNativeRobotStructureStore.getState().jointValues;
       const jointValues = Object.fromEntries(Object.entries<string>(result.jointNames).map(([path, name]) =>

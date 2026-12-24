@@ -1,0 +1,132 @@
+"""Translate USD Preview Surface image maps to self-contained glTF visuals."""
+
+from io import BytesIO
+from pathlib import Path
+
+import numpy as np
+
+
+def texture_inputs(shader, shade):
+    """Follow shader connections, including inputs forwarded through a material."""
+    maps = {}
+    if not shader:
+        return maps
+    for name in ("diffuseColor", "normal", "emissiveColor", "roughness", "metallic", "occlusion", "opacity"):
+        port = shader.GetInput(name)
+        if not port:
+            continue
+        for source in port.GetValueProducingAttributes():
+            node = shade.Shader(source.GetPrim())
+            if node and node.GetIdAttr().Get() == "UsdUVTexture":
+                maps[name] = (node, source.GetName().split(":")[-1])
+    return maps
+
+
+def _image(node, root):
+    from PIL import Image
+    from pxr import Ar
+
+    file = node.GetInput("file")
+    asset = file.Get() if file else None
+    resolved = asset.resolvedPath if asset else ""
+    if not resolved or not Path(resolved.split("[", 1)[0]).resolve().is_relative_to(root):
+        raise ValueError("missing image or image outside the USD package")
+    stream = Ar.GetResolver().OpenAsset(Ar.ResolvedPath(resolved))
+    if not stream or stream.GetSize() > 256 * 1024 * 1024:
+        raise ValueError("unreadable or oversized image")
+    with Image.open(BytesIO(stream.GetBuffer())) as image:
+        if image.width * image.height > 64 * 1024 * 1024:
+            raise ValueError("oversized image")
+        return image.convert("RGBA")
+
+
+def _uvs(node, mesh, corners, face_ids):
+    from pxr import UsdGeom, UsdShade
+
+    name = "st"
+    port = node.GetInput("st")
+    if port and port.HasConnectedSource():
+        source = port.GetValueProducingAttributes()[0]
+        reader = UsdShade.Shader(source.GetPrim())
+        if not reader or reader.GetIdAttr().Get() != "UsdPrimvarReader_float2":
+            raise ValueError("unsupported texture coordinate shader")
+        varname = reader.GetInput("varname")
+        name = varname.Get() if varname else None
+        if not name:
+            raise ValueError("missing UV primvar name")
+    primvar = UsdGeom.PrimvarsAPI(mesh).FindPrimvarWithInheritance(name)
+    if not primvar or not primvar.HasValue():
+        raise ValueError(f"missing UV coordinates {name}")
+    values = np.asarray(primvar.ComputeFlattened(), dtype=float)
+    if values.ndim != 2 or values.shape[1] != 2 or not np.isfinite(values).all():
+        raise ValueError("invalid UV coordinates")
+    mode = primvar.GetInterpolation()
+    if mode == "faceVarying":
+        return values[corners]
+    if mode in ("vertex", "varying"):
+        return values[np.asarray(mesh.GetFaceVertexIndicesAttr().Get())[corners]]
+    if mode == "uniform":
+        return np.repeat(values[face_ids, None, :], 3, axis=1)
+    if mode == "constant":
+        return np.broadcast_to(values[0], (*corners.shape, 2))
+    raise ValueError(f"unsupported UV interpolation {mode}")
+
+
+def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, warnings):
+    from PIL import Image
+    import trimesh
+
+    images = {}
+    channels = {}
+    uv = None
+    for slot, (node, output) in maps.items():
+        try:
+            coords = _uvs(node, mesh, corners, face_ids)
+            if uv is not None and not np.array_equal(coords, uv):
+                raise ValueError("different UV sets on one visual")
+            path = str(node.GetPath())
+            if path not in images:
+                images[path] = _image(node, root)
+            image = images[path]
+            if slot in ("diffuseColor", "emissiveColor", "normal") and output == "rgb":
+                channels[slot] = image.convert("RGB")
+            elif output in ("r", "g", "b", "a"):
+                channels[slot] = image.getchannel(output.upper())
+            else:
+                raise ValueError(f"unsupported output {output}")
+            uv = coords
+        except (ValueError, IndexError, KeyError, OSError, RuntimeError, Image.DecompressionBombError) as exc:
+            warnings.add(f"Skipped {slot} texture on {mesh.GetPath()}: {exc}")
+    if not channels:
+        return None
+
+    base = channels.get("diffuseColor")
+    if "opacity" in channels:
+        alpha = channels["opacity"]
+        base = base.resize(alpha.size) if base else Image.new("RGB", alpha.size, "white")
+        base.putalpha(alpha)
+    packed = None
+    if "roughness" in channels or "metallic" in channels:
+        size = (channels.get("roughness") or channels["metallic"]).size
+        white = Image.new("L", size, 255)
+        packed = Image.merge("RGB", (
+            white, channels.get("roughness", white).resize(size), channels.get("metallic", white).resize(size),
+        ))
+    material = trimesh.visual.material.PBRMaterial(
+        name=name, baseColorTexture=base, normalTexture=channels.get("normal"),
+        emissiveTexture=channels.get("emissiveColor"), occlusionTexture=channels.get("occlusion"),
+        metallicRoughnessTexture=packed, doubleSided=bool(mesh.GetDoubleSidedAttr().Get()),
+        metallicFactor=1.0 if "metallic" in channels else 0.0, roughnessFactor=1.0,
+        emissiveFactor=[1, 1, 1] if "emissiveColor" in channels else None,
+        alphaMode="BLEND" if "opacity" in channels or rgba[3] < 1 else "OPAQUE",
+    )
+    # Each corner needs its own UV, even when adjacent faces share a position.
+    vertices = triangles.reshape(-1, 3)
+    visual = trimesh.visual.texture.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
+    model = trimesh.Trimesh(vertices=vertices, faces=np.arange(len(vertices)).reshape(-1, 3),
+                            visual=visual, process=False)
+
+    def set_color(tree):
+        tree["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = rgba
+
+    return trimesh.exchange.gltf.export_glb(model, include_normals=True, tree_postprocessor=set_color)

@@ -81,9 +81,9 @@ async def uploaded_usd_package(primary_path: str, files: list[UploadFile]):
         shutil.rmtree(root, ignore_errors=True)
 
 
-async def _convert_source(primary: Path) -> dict[str, Any]:
+async def _convert_source(primary: Path, root: Path) -> dict[str, Any]:
     try:
-        return await run_in_threadpool(convert_usd_to_urdf, primary)
+        return await run_in_threadpool(convert_usd_to_urdf, primary, root)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -94,8 +94,8 @@ async def convert_uploaded_robot(
     files: list[UploadFile] = File(...),
     _access: None = Depends(require_simulator_operator_access_async),
 ) -> dict[str, Any]:
-    async with uploaded_usd_package(primary_path, files) as (primary, _root):
-        return await _convert_source(primary)
+    async with uploaded_usd_package(primary_path, files) as (primary, root):
+        return await _convert_source(primary, root)
 
 
 def _export_pose(primary: Path, root: Path, values: dict[str, float], output: str):
@@ -269,7 +269,7 @@ async def convert_imported_robot(import_id: str, _access: None = Depends(require
     record = _IMPORTS.get(import_id)
     if record is None:
         raise HTTPException(status_code=404, detail="OpenUSD import has expired or does not exist.")
-    return await _convert_source(record.source_path)
+    return await _convert_source(record.source_path, record.root / "source")
 
 
 @router.post("/imports/{import_id}/pose-layer", response_class=PlainTextResponse)

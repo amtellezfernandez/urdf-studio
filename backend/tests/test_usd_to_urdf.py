@@ -1,7 +1,10 @@
 import base64
 import gzip
+from io import BytesIO
+import json
 from pathlib import Path
 import struct
+from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
 import numpy as np
@@ -170,6 +173,48 @@ def test_material_subset_follows_polygon_triangulation_and_display_fallback(tmp_
 def _triangle_count(result, element):
     filename = element.find("geometry/mesh").get("filename")
     return struct.unpack_from("<I", base64.b64decode(result["meshAssets"][filename]), 80)[0]
+
+
+def test_textured_arm_embeds_maps_and_preserves_collision(tmp_path: Path) -> None:
+    from PIL import Image
+
+    fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/painted-arm.usdz"
+    with ZipFile(fixture) as package:
+        package.extractall(tmp_path)
+    source = tmp_path / "painted.usda"
+    stage = Usd.Stage.Open(str(source))
+    surface = UsdShade.Shader.Get(stage, "/Robot/Paint/Surface")
+    texture = UsdShade.Shader.Get(stage, "/Robot/Paint/Texture")
+    for slot, channel in (("normal", "rgb"), ("emissiveColor", "rgb"), ("occlusion", "r"),
+                          ("roughness", "g"), ("metallic", "b"), ("opacity", "a")):
+        kind = Sdf.ValueTypeNames.Color3f if channel == "rgb" else Sdf.ValueTypeNames.Float
+        surface.CreateInput(slot, kind).ConnectToSource(texture.ConnectableAPI(), channel)
+    stage.Save()
+    result = convert_usd_to_urdf(source)
+    arm = ET.fromstring(result["urdf"]).find("link[@name='arm']")
+    assert _triangle_count(result, arm.find("collision")) == 2
+    filename = arm.find("visual/geometry/mesh").get("filename")
+    assert filename.endswith(".glb")
+    glb = base64.b64decode(result["meshAssets"][filename])
+    length = struct.unpack_from("<I", glb, 12)[0]
+    tree = json.loads(glb[20:20 + length])
+    material = tree["materials"][0]
+    assert material["alphaMode"] == "BLEND"
+    assert {"normalTexture", "emissiveTexture", "occlusionTexture"} <= material.keys()
+    pbr = material["pbrMetallicRoughness"]
+    assert "baseColorTexture" in pbr
+    packed = tree["textures"][pbr["metallicRoughnessTexture"]["index"]]["source"]
+    view = tree["bufferViews"][tree["images"][packed]["bufferView"]]
+    start = 28 + length + view.get("byteOffset", 0)
+    image = Image.open(BytesIO(glb[start:start + view["byteLength"]]))
+    assert image.getpixel((0, 0)) == (255, 0, 0)
+    assert image.getpixel((15, 0)) == (255, 255, 0)
+    assert image.getpixel((0, 15)) == (255, 0, 255)
+
+    (tmp_path / "paint.png").unlink()
+    result = convert_usd_to_urdf(source)
+    assert any("Skipped diffuseColor texture" in warning for warning in result["report"]["warnings"])
+    assert all(path.endswith(".stl") for path in result["meshAssets"])
 
 
 def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:

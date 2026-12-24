@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { MATERIAL_APPLY_PARAMS } from "./materialApplyParams";
+import { materialHasTextureMaps } from "./meshSceneTemplate";
 import {
   resolveSyntheticVisualRgba,
   type ParsedRgba,
@@ -34,6 +35,8 @@ const applyMaterialRecursively = (
     }
 
     const previous = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // A flat URDF color cannot reproduce the embedded maps on a textured visual.
+    if (previous.some(materialHasTextureMaps)) return;
     previous.forEach((entry) => {
       if (entry) {
         disposeMaterial(entry);

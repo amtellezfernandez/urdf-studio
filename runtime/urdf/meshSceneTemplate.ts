@@ -26,7 +26,7 @@ const TEXTURE_SLOTS = [
   "transmissionMap",
 ] as const;
 
-const materialHasTextureMaps = (material: THREE.Material) => {
+export const materialHasTextureMaps = (material: THREE.Material) => {
   const candidate = material as THREE.Material & Record<string, unknown>;
   return TEXTURE_SLOTS.some((slot) => {
     const value = candidate[slot];

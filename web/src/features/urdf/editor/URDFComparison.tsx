@@ -535,6 +535,7 @@ export const URDFComparison = ({
           <button
             className="h-4 w-4 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/20 rounded-sm transition-colors"
             onClick={onClose}
+            aria-label="Close URDF editor"
           >
             <X className="w-2.5 h-2.5" />
           </button>
