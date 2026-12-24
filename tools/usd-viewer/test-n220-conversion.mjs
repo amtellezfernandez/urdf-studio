@@ -15,6 +15,17 @@ async function loadedPose(page) {
   });
 }
 
+function waitForPreflight(page) {
+  const endpoints = ["frame-preflight", "generate-physics/preflight"];
+  return Promise.all(endpoints.map(async endpoint => {
+    const response = await page.waitForResponse(
+      r => r.url().endsWith("/robot-mastering/" + endpoint),
+      { timeout: 150000 }
+    );
+    assert.ok(response.ok(), endpoint + " returned HTTP " + response.status());
+  }));
+}
+
 async function savedMeshes(page) {
   return page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
@@ -67,10 +78,12 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   }
   assert.ok(pose.every(value => value !== 0));
   const pending = page.waitForResponse(r => r.url().endsWith("/usd/convert-urdf"));
+  const preflight = waitForPreflight(page);
   await convert.click();
   const response = await pending;
   assert.ok(response.ok(), "Conversion returned HTTP " + response.status());
   await expect.poll(() => loadedPose(page), { timeout: 45000 }).toEqual(pose);
+  await preflight;
   const edit = page.getByRole("button", { name: "Edit URDF content" });
   await edit.click();
   const text = page.getByPlaceholder("Edit URDF content...");
@@ -102,9 +115,11 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   await page.reload();
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByText("URDF · n-220-27.urdf", { exact: true }).waitFor();
+  const recoveredPreflight = waitForPreflight(page);
   await page.getByRole("button", { name: "Recover", exact: true }).click();
   await expect.poll(() => loadedPose(page), { timeout: 45000 }).toEqual(pose);
   await edit.click();
   assert.match(await text.inputValue(), /<link name="tool_flange"/);
   assert.deepEqual((await savedMeshes(page)).meshes, meshes);
+  await recoveredPreflight;
 });

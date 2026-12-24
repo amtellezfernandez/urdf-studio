@@ -1,16 +1,13 @@
 import path from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { fileURLToPath } from "url";
 
 import { createServer } from "vite";
+import { requireIluModule } from "../../tools/scripts/resolveIluRequire.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..", "..");
-const iLoveUrdfNodeDomRuntimeUrl = pathToFileURL(
-  path.resolve(repoRoot, "..", "i-love-urdf", "dist", "node", "nodeDomRuntime.js")
-).href;
-
-const { installNodeDomGlobals } = await import(iLoveUrdfNodeDomRuntimeUrl);
+const { installNodeDomGlobals } = requireIluModule("i-love-urdf/node-dom-runtime");
 
 const readStdin = async () =>
   await new Promise((resolve, reject) => {
@@ -42,6 +39,8 @@ installNodeDomGlobals();
 
 const viteServer = await createServer({
   configFile: path.resolve(repoRoot, "config", "vite.config.ts"),
+  // The SSR runner must not invalidate the live viewer's optimized dependencies.
+  cacheDir: path.resolve(repoRoot, "node_modules", ".vite", "robot-mastering"),
   mode: "test",
   logLevel: "error",
   appType: "custom",
