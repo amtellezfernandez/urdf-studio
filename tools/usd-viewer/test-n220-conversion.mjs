@@ -241,6 +241,17 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
     execFileSync(process.env.BLENDER_PATH, [
       "--background", "--factory-startup", "--python-exit-code", "1", "--python", args[0], "--", ...args.slice(1),
     ], { stdio: "inherit" });
+    const rigDownload = page.waitForEvent("download", { timeout: 150000 });
+    await page.getByRole("button", { name: "File", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Export Blender rig (.blend)", exact: true }).click();
+    const rig = await rigDownload;
+    assert.match(rig.suggestedFilename(), /\.blend$/);
+    const blend = join(folder, "recovered.blend");
+    await rig.saveAs(blend);
+    execFileSync(process.env.BLENDER_PATH, [
+      "--background", "--disable-autoexec", blend, "--python-exit-code", "1",
+      "--python", args[0], "--", "--blend", blend, expectedPath,
+    ], { stdio: "inherit" });
   } else {
     execFileSync(process.env.PYTHON ?? "python", args, { stdio: "inherit" });
   }

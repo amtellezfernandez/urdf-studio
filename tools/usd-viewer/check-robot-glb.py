@@ -1,4 +1,4 @@
-"""Verify joint frames against the source URDF and exercise the imported GLB in Blender."""
+"""Verify exported robot frames against the URDF and exercise the controls in Blender."""
 import json
 from pathlib import Path
 import sys
@@ -285,7 +285,7 @@ def check_rig(path, joints, mimics):
     print("Mimic drivers survived reopening the Blender file")
 
 
-def check_motion(joints, follow):
+def check_motion(joints, follow, *, use_rotate_tool=False):
     import bpy
     from mathutils import Matrix
 
@@ -296,6 +296,8 @@ def check_motion(joints, follow):
         control = controls[name]
         assert control.type == "EMPTY" and control.parent == objects[parent]
         assert objects[child].parent == control
+        assert not control.hide_select and control.visible_get()
+        np.testing.assert_allclose(control["joint_position"], value, atol=1e-6)
         original = control.matrix_basis.copy()
         pivot = control.matrix_world.copy()
         before = {obj: obj.matrix_world.copy() for obj in objects}
@@ -309,7 +311,15 @@ def check_motion(joints, follow):
         else:
             assert not control.lock_rotation[2]
             turn = Matrix.Rotation(step, 4, "Z")
-        control.matrix_basis = original @ turn
+        if use_rotate_tool and kind != "prismatic":
+            bpy.ops.object.select_all(action="DESELECT")
+            control.select_set(True)
+            bpy.context.view_layer.objects.active = control
+            # Blender's Rotate operator uses the view-facing sign convention.
+            result = bpy.ops.transform.rotate(value=-step, orient_axis="Z", orient_type="LOCAL")
+            assert result == {"FINISHED"}
+        else:
+            control.matrix_basis = original @ turn
         bpy.context.view_layer.update()
         motion = pivot @ turn @ pivot.inverted()
         for obj, initial in before.items():
@@ -352,6 +362,11 @@ if __name__ == "__main__":
     joints, mimics = joint_frames(expected["urdf"], expected["positions"])
     if "--rig" in sys.argv:
         check_rig(path, joints, mimics)
+        sys.exit(0)
+    if "--blend" in sys.argv:
+        print(f"Checking native Blender file {path.name}")
+        check_appearance(None, expected)
+        check_motion(joints, expected.get("follow"), use_rotate_tool=True)
         sys.exit(0)
     tree, binary = read_glb(path)
     check_file(tree, joints, mimics)

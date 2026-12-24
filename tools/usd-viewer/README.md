@@ -57,3 +57,7 @@ same `STUDIO_URL` and `CHROME_PATH` overrides as the N-220-27 regression.
 Run the conversion check with `npm run test:usd:n220-conversion`. It clicks
 **Convert to URDF**, verifies all seven link names, saves a rename from
 `link_6` to `tool_flange`, and reopens the editor to verify the edit.
+To also test Blender, set `URDF_STUDIO_BLENDER_PATH` before starting the backend
+and `BLENDER_PATH` for the test. The test opens both the GLB and the downloaded
+Blender rig, checks the seven link poses and colors, and moves all six joints.
+It verifies that the elbow follows the shoulder while retaining its local angle.
