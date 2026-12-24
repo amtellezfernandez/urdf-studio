@@ -297,37 +297,13 @@ def test_overlapping_uv_islands_bake_to_separate_tiles(mode) -> None:
 
 
 def test_blender_robot_preserves_conflicting_uv_islands(tmp_path: Path) -> None:
-    from PIL import Image
     import trimesh
     from backend.services.simulator_adapters.blender_workspace import _write_robot_glb_reference
 
-    fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/split-maps-arm.usdz"
-    with ZipFile(fixture) as package:
-        package.extractall(tmp_path)
-    source = tmp_path / "painted.usda"
-    stage = Usd.Stage.Open(str(source))
-    mesh = UsdGeom.Mesh.Get(stage, "/Robot/arm/mesh")
+    from backend.tests.overlap_fixture import write_overlapping_robot
+
     n = 32
-    u, v = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, n + 1))
-    u, v = u.ravel(), v.ravel()
-    mesh.GetPointsAttr().Set(np.column_stack((np.r_[u - 1, u], np.tile(v, 2), np.zeros(2 * len(u)))).astype("f"))
-    indices = np.arange(len(u)).reshape(n + 1, n + 1)[:-1, :-1].ravel()
-    indices = np.r_[indices, indices + len(u)]
-    faces = np.stack((indices, indices + 1, indices + n + 2, indices + n + 1), axis=1)
-    mesh.GetFaceVertexCountsAttr().Set([4] * len(indices))
-    mesh.GetFaceVertexIndicesAttr().Set(faces.ravel().astype("i"))
-    primvars = UsdGeom.PrimvarsAPI(mesh)
-    st = primvars.GetPrimvar("st")
-    st.BlockIndices()
-    st.SetInterpolation("vertex")
-    st.Set(np.tile(np.column_stack((u, v)), (2, 1)).astype("f"))
-    primvars.GetPrimvar("detail").Set(np.column_stack((np.r_[u, u + 1 / 64], np.tile(v, 2))).astype("f"))
-    primvars.GetPrimvar("metalUV").Set(np.column_stack((np.tile(1 - u, 2), np.r_[v, v + 1 / 64])).astype("f"))
-    UsdShade.Shader.Get(stage, "/Robot/Paint/Surface").GetInput("normal").ClearSources()
-    stage.Save()
-    stripes = np.tile((np.arange(128) // 2 % 2 * 255).astype(np.uint8), (128, 1))
-    Image.fromarray(stripes).convert("RGB").save(tmp_path / "mask.png")
-    Image.fromarray(stripes.T).convert("RGB").save(tmp_path / "metal.png")
+    source = write_overlapping_robot(tmp_path, n, 128)
     result = convert_usd_to_urdf(source)
     urdf = tmp_path / "robot.urdf"
     urdf.write_text(result["urdf"])

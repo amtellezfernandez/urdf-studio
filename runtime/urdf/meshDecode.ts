@@ -601,7 +601,8 @@ const decodeMeshPayloads = async ({
           sourceForFallback?.gltfText
         );
       } finally {
-        inFlight.delete(meshKey);
+        // A recovery can start a replacement decode before the cancelled read settles.
+        if (inFlight.get(meshKey)?.controller === controller) inFlight.delete(meshKey);
       }
     })();
     return { promise, controller, subscribers: 0 };
@@ -612,7 +613,7 @@ const decodeMeshPayloads = async ({
     if (cached) return cached;
 
     let entry = inFlight.get(baseMeshKey);
-    if (!entry) {
+    if (!entry || entry.controller.signal.aborted) {
       entry = createDecodeEntry(baseMeshKey, async () => ({
         arrayBuffer: await blob.arrayBuffer(),
       }));
@@ -681,7 +682,7 @@ const decodeMeshPayloads = async ({
   if (cached) return cached;
 
   let entry = inFlight.get(meshKey);
-  if (!entry) {
+  if (!entry || entry.controller.signal.aborted) {
     entry = createDecodeEntry(meshKey, async () => ({ arrayBuffer, gltfText }));
     inFlight.set(meshKey, entry);
   }

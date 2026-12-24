@@ -79,6 +79,17 @@ endsolid triangle`;
 const EXPECTED_STL_BLOB_READ_LIMIT_WITH_WORKER_FALLBACK = 2;
 
 describe("meshDecode", () => {
+  it("restarts a mesh read when recovery replaces an aborted viewer", async () => {
+    const blob = new Blob([COLLADA_RED_TRIANGLE]);
+    const controller = new AbortController();
+    const options = { blob, path: "arm.dae", gpuMode: "high" as const };
+    const cancelled = loadMeshFromBlob({ ...options, signal: controller.signal });
+    controller.abort();
+    const reopened = loadMeshFromBlob(options);
+    expect(await cancelled).toBeNull();
+    expect((await reopened)?.object.getObjectByProperty("type", "Mesh")).toBeDefined();
+  });
+
   it("coalesces duplicate STL blob reads while the first decode is in flight", async () => {
     const sourceBlob = new Blob([ASCII_STL_TRIANGLE], { type: "model/stl" });
     const readSourceBlob = sourceBlob.arrayBuffer.bind(sourceBlob);
