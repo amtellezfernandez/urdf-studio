@@ -17,7 +17,7 @@ type UseRobotJointSyncParams = {
   storeJointValues: Record<string, number>;
   setStoreJointValues: (values: Record<string, number>) => void;
   setAvailableJointsStore: (jointNames: string[]) => void;
-  onRobotJointsLoaded?: (joints: string[], angles: Record<string, number>) => void;
+  onRobotJointsLoaded?: (joints: string[], angles: Record<string, number>) => Record<string, number> | void;
   onJointChange?: (jointName: string, value: number) => void;
   isDraggingJoint: boolean;
   isIkHandleDragging: boolean;
@@ -123,6 +123,8 @@ export const useRobotJointSync = ({
         initialJointAngles[jointName] = typeof scalarValue === "number" ? scalarValue : 0;
       }
     });
+    const restored = onRobotJointsLoaded?.(controllableJointNames, initialJointAngles);
+    if (restored) Object.assign(initialJointAngles, restored);
     initialPoseRef.current = { ...initialJointAngles };
     targetJointValuesRef.current = { ...initialJointAngles };
     animatedJointValuesRef.current = { ...initialJointAngles };
@@ -132,7 +134,6 @@ export const useRobotJointSync = ({
     applyJointValues(robot, initialJointAngles, { filter: false });
     robot.updateMatrixWorld?.(true);
     animationController.clearManualJointChange();
-    onRobotJointsLoaded?.(controllableJointNames, initialJointAngles);
     setAvailableJointsStore(controllableJointNames);
     useJointStore.getState().setInitialJointValues(initialJointAngles);
     useJointStore.getState().setDataZeroJointValues(initialJointAngles);

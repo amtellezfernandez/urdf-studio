@@ -51,7 +51,7 @@ type Viewer3DPropsInput = {
   handleRobotJointsLoaded: (
     jointNames: string[],
     jointValues: Record<string, number>
-  ) => void;
+  ) => Record<string, number> | void;
   setIsPlaying: (isPlaying: boolean) => void;
   setHasAnimationFrames: (hasFrames: boolean) => void;
   handleFrameChange: (frame: number, total: number) => void;
