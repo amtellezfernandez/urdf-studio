@@ -1117,6 +1117,7 @@ const Index = () => {
     handleExportCurrentUrdf,
     handleExportGlb,
     handleExportBlenderRig,
+    handleOpenBlenderRig,
   } = useUrdfExportActions({
     meshFiles,
     canonicalDraftContent: canonicalSynthesisPreview?.draftContent,
@@ -1461,6 +1462,9 @@ const Index = () => {
     onExportGlb: convertedWorkspace.current && Object.keys(meshFiles).length ? handleExportGlb : undefined,
     onExportBlenderRig: Object.keys(meshFiles).some(path => /\.(stl|glb)$/i.test(path))
       ? handleExportBlenderRig
+      : undefined,
+    onOpenBlenderRig: Object.keys(meshFiles).some(path => /\.(stl|glb)$/i.test(path))
+      ? handleOpenBlenderRig
       : undefined,
     onSave: handleSave,
     onRevert: handleRevert,

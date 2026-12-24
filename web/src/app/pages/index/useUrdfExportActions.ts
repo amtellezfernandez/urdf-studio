@@ -88,25 +88,30 @@ export const useUrdfExportActions = ({
     toast.success("Exported URDF");
   }, [downloadDocument, getResolvedExportUrdfContent, resolvedRobotName, robotName]);
 
-  const exportRobot = useCallback(async (blenderRig: boolean) => {
+  const exportRobot = useCallback(async (action: "glb" | "blend" | "open") => {
     if (!meshFiles || exportingGlb.current) return;
     exportingGlb.current = true;
     try {
       const form = new FormData();
-      if (blenderRig) form.append("blender_rig", "true");
+      if (action === "blend") form.append("blender_rig", "true");
+      if (action === "open") form.append("open_rig", "true");
       form.append("source_urdf", getResolvedExportUrdfContent());
       form.append("joint_values", JSON.stringify(useJointStore.getState().jointValues));
       for (const [path, blob] of Object.entries(meshFiles)) form.append("files", blob, path);
-      const label = blenderRig ? "Blender rig" : "GLB";
+      const label = action === "open" ? "Open in Blender" : action === "blend" ? "Export Blender rig" : "Export GLB";
       const response = await guardedFetch(
         `${API_BASE_URL}/simulators/blender/export-glb`,
         { method: "POST", body: form },
-        { requiredBackends: ["core-api"], context: `Export ${label}` }
+        { requiredBackends: ["core-api"], context: label }
       );
-      await assertBackendResponseOk(response, `Could not export the robot ${label}.`);
+      await assertBackendResponseOk(response, `${label} failed.`);
+      if (action === "open") {
+        toast.success("Opening Blender with live angle limits");
+        return;
+      }
       const name = resolveUrdfExportFileName({ resolvedRobotName, robotName });
-      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, blenderRig ? ".blend" : ".glb"));
-      toast.success(blenderRig ? "Exported Blender rig" : "Exported GLB");
+      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, action === "blend" ? ".blend" : ".glb"));
+      toast.success(action === "blend" ? "Exported Blender rig" : "Exported GLB");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not export the robot.");
     } finally {
@@ -115,8 +120,9 @@ export const useUrdfExportActions = ({
   }, [getResolvedExportUrdfContent, meshFiles, resolvedRobotName, robotName]);
 
   return {
-    handleExportGlb: useCallback(() => exportRobot(false), [exportRobot]),
-    handleExportBlenderRig: useCallback(() => exportRobot(true), [exportRobot]),
+    handleExportGlb: useCallback(() => exportRobot("glb"), [exportRobot]),
+    handleExportBlenderRig: useCallback(() => exportRobot("blend"), [exportRobot]),
+    handleOpenBlenderRig: useCallback(() => exportRobot("open"), [exportRobot]),
     getResolvedExportUrdfContent,
     handleExportCurrentUrdf,
   };

@@ -192,14 +192,40 @@ def test_glb_export_rejects_invalid_mimic(source: str) -> None:
     assert "mimic" in response.json()["detail"]
 
 
-def _export_glb(urdf, positions, *, blender_rig=False):
+def test_open_blender_rig_uses_live_limits(tmp_path: Path) -> None:
+    from backend.services.simulator_adapters import blender_runtime
+
+    urdf = """<robot name="arm">
+      <link name="base"/>
+      <link name="tip"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <joint name="hinge" type="revolute">
+        <parent link="base"/><child link="tip"/><limit lower="-1" upper="1" velocity="1" effort="1"/>
+      </joint>
+    </robot>"""
+    with (
+        patch.object(blender_runtime, "resolve_blender_executable", return_value="blender"),
+        patch.object(blender_runtime, "mkdtemp", return_value=tmp_path),
+        patch.object(blender_runtime.subprocess, "Popen") as launch,
+        patch.object(simulator_runtime_api, "write_blender_rig", side_effect=lambda glb, blend: blend.write_bytes(b"rig")),
+    ):
+        response = _export_glb(urdf, {}, open_rig=True)
+    assert response.status_code == 204
+    assert (tmp_path / "robot.blend").read_bytes() == b"rig"
+    command = launch.call_args.args[0]
+    assert "--disable-autoexec" in command
+    assert str(tmp_path / "robot.blend") in command
+    assert Path(command[command.index("--python") + 1]).name == "blender_rig.py"
+
+
+def _export_glb(urdf, positions, *, blender_rig=False, open_rig=False):
     import trimesh
 
     with _patch_security_settings():
         return asyncio.run(_request_json(
             "POST", "/simulators/blender/export-glb",
             headers=_operator_headers(),
-            data={"source_urdf": urdf, "joint_values": json.dumps(positions), "blender_rig": blender_rig},
+            data={"source_urdf": urdf, "joint_values": json.dumps(positions),
+                  "blender_rig": blender_rig, "open_rig": open_rig},
             files={"files": ("box.stl", trimesh.creation.box().export(file_type="stl"))},
         ))
 

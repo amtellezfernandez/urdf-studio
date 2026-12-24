@@ -16,6 +16,7 @@ type FileUtilsMenusProps = Pick<
   | "openExportDialog"
   | "onExportGlb"
   | "onExportBlenderRig"
+  | "onOpenBlenderRig"
   | "onSave"
   | "onRevert"
   | "canRevert"
@@ -39,6 +40,7 @@ export function FileUtilsMenus({
   openExportDialog,
   onExportGlb,
   onExportBlenderRig,
+  onOpenBlenderRig,
   onSave,
   onRevert,
   canRevert,
@@ -67,6 +69,11 @@ export function FileUtilsMenus({
           {onExportGlb && (
             <DropdownMenuItem onClick={onExportGlb} className={menuItemClass}>
               Export GLB
+            </DropdownMenuItem>
+          )}
+          {onOpenBlenderRig && (
+            <DropdownMenuItem onClick={onOpenBlenderRig} className={menuItemClass}>
+              Open in Blender with angle limits
             </DropdownMenuItem>
           )}
           {onExportBlenderRig && (

@@ -25,6 +25,7 @@ export type TopNavBarProps = {
   onExportAssemblyUrdf?: () => void;
   onExportGlb?: () => void;
   onExportBlenderRig?: () => void;
+  onOpenBlenderRig?: () => void;
   showMenus: boolean;
   openExportDialog: () => void;
   onSave: () => void;

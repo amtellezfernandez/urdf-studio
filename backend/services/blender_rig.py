@@ -18,7 +18,28 @@ def drive_z(obj, channel, source, source_channel, expression):
     driver.expression = expression
 
 
+@bpy.app.handlers.persistent
+def clamp_angle_fields(scene, depsgraph):
+    """Keep the editable Euler field in sync with the standalone rig's stop driver."""
+    for update in depsgraph.updates:
+        control = update.id.original
+        if not isinstance(control, bpy.types.Object) or not update.is_updated_transform:
+            continue
+        if not control.get("urdf_studio_bounded_rotation") or control.rotation_mode != "XYZ":
+            continue
+        position = control.get("joint_position")
+        if not isinstance(position, (int, float)):
+            continue
+        angle = control.rotation_euler.z
+        lower = control.get("lower", -math.inf) - position
+        upper = control.get("upper", math.inf) - position
+        bounded = min(max(angle, lower), upper)
+        if abs(bounded - angle) > 1e-6:
+            control.rotation_euler.z = bounded
+
+
 def limit_rotation(control):
+    control["urdf_studio_bounded_rotation"] = True
     # Travel is relative to the exported pose, while URDF limits are absolute.
     position = control["joint_position"]
     lower = control.get("lower", -math.inf) - position
@@ -97,8 +118,11 @@ def import_robot(path):
 
 
 if __name__ == "__main__":
-    source, destination = map(Path, sys.argv[sys.argv.index("--") + 1:])
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    import_robot(source)
-    bpy.ops.file.pack_all()
-    bpy.ops.wm.save_as_mainfile(filepath=str(destination), check_existing=False)
+    if "--build-rig" in sys.argv:
+        source, destination = map(Path, sys.argv[sys.argv.index("--build-rig") + 1:])
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        import_robot(source)
+        bpy.ops.file.pack_all()
+        bpy.ops.wm.save_as_mainfile(filepath=str(destination), check_existing=False)
+    else:
+        bpy.app.handlers.depsgraph_update_post.append(clamp_angle_fields)

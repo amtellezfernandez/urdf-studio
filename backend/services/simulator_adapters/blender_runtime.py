@@ -5,6 +5,7 @@ import platform
 import re
 import shutil
 import subprocess
+from tempfile import mkdtemp
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
@@ -43,7 +44,7 @@ def write_blender_rig(glb: Path, destination: Path) -> None:
     try:
         result = subprocess.run(
             [blender, "--background", "--factory-startup", "--disable-autoexec",
-             "--python-exit-code", "1", "--python", str(script), "--", str(glb), str(destination)],
+             "--python-exit-code", "1", "--python", str(script), "--", "--build-rig", str(glb), str(destination)],
             capture_output=True,
             timeout=120,
             check=False,
@@ -52,6 +53,25 @@ def write_blender_rig(glb: Path, destination: Path) -> None:
         raise RuntimeError("Blender export timed out after 120 seconds.") from exc
     if result.returncode or not destination.is_file() or not destination.stat().st_size:
         raise RuntimeError("Blender could not save the robot rig.")
+
+
+def open_blender_rig(blend: Path) -> None:
+    blender = resolve_blender_executable()
+    if not blender:
+        raise RuntimeError("Blender is unavailable.")
+    # Keep the opened document outside the request's temporary directory.
+    directory = Path(mkdtemp(prefix="urdf-studio-blender-"))
+    destination = directory / "robot.blend"
+    script = Path(__file__).resolve().parents[1] / "blender_rig.py"
+    try:
+        shutil.copyfile(blend, destination)
+        subprocess.Popen(
+            [blender, "--disable-autoexec", str(destination), "--python-exit-code", "1", "--python", str(script)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        shutil.rmtree(directory)
+        raise
 
 
 def _blender_executable_candidates() -> Iterable[str]:

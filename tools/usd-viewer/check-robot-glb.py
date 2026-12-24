@@ -308,6 +308,8 @@ def check_limits(urdf, joints):
             target = pivot @ Matrix.Rotation(travel, 4, "Z") @ pivot.inverted() @ initial
             control.rotation_euler.z = travel + direction * 0.25
             bpy.context.view_layer.update()
+            if "--live-limits" in sys.argv:
+                np.testing.assert_allclose(control.rotation_euler.z, travel, atol=1e-6, err_msg=f"{name} field")
             np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} {key}")
             control.rotation_euler.z = travel - direction * 0.05
             bpy.context.view_layer.update()
@@ -316,6 +318,8 @@ def check_limits(urdf, joints):
             bpy.context.view_layer.objects.active = control
             bpy.ops.transform.rotate(value=-direction * 0.1, orient_axis="Z", orient_type="LOCAL")
             bpy.context.view_layer.update()
+            if "--live-limits" in sys.argv:
+                np.testing.assert_allclose(control.rotation_euler.z, travel, atol=1e-6, err_msg=f"{name} Rotate")
             np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} {key} tool")
             control.rotation_euler.z = 0
             bpy.context.view_layer.update()
@@ -403,6 +407,11 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--blend" in sys.argv:
         print(f"Checking native Blender file {path.name}")
+        if "--live-limits" in sys.argv:
+            import bpy
+
+            bpy.ops.wm.open_mainfile(filepath=str(path), use_scripts=False)
+            print("Checking live rotation fields after reopening")
         check_appearance(None, expected)
         check_limits(expected["urdf"], joints)
         check_motion(joints, expected.get("follow"), use_rotate_tool=True)

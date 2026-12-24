@@ -27,7 +27,7 @@ from backend.services.simulator_adapters import (
     normalize_simulator_workspace_prepare_request,
     prepare_simulator_workspace,
 )
-from backend.services.simulator_adapters.blender_runtime import write_blender_rig
+from backend.services.simulator_adapters.blender_runtime import open_blender_rig, write_blender_rig
 from backend.services.simulator_adapters.blender_workspace import _write_robot_glb_reference
 from backend.services.simulator_adapters.workspace_asset_staging import write_workspace_asset_file
 
@@ -56,6 +56,7 @@ async def export_robot_glb(
     joint_values: str = Form(...),
     files: list[UploadFile] = File(...),
     blender_rig: bool = Form(False),
+    open_rig: bool = Form(False),
     _access: None = Depends(require_simulator_operator_access_async),
 ) -> Response:
     """Export a portable GLB or a native Blender file with live mimic drivers."""
@@ -95,9 +96,12 @@ async def export_robot_glb(
             )
             if not result:
                 raise ValueError("The robot has no visual geometry.")
-            if blender_rig:
+            if blender_rig or open_rig:
                 blend = folder / "robot.blend"
                 await run_in_threadpool(write_blender_rig, output, blend)
+                if open_rig:
+                    await run_in_threadpool(open_blender_rig, blend)
+                    return Response(status_code=204)
                 return Response(blend.read_bytes(), media_type="application/x-blender")
             return Response(output.read_bytes(), media_type="model/gltf-binary")
     except (ValueError, ET.ParseError, OSError, RuntimeError, OverflowError) as exc:
