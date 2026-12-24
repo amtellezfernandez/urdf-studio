@@ -57,6 +57,11 @@ def compile_usd():
     replace(script, "https://boostorg.jfrog.io/artifactory/main/release/1.82.0/source/boost_1_82_0.zip", pin["archives"][0]["url"], 2)
     replace(script, "https://github.com/sdunkel/wasmtbb/archive/refs/heads/master.zip", pin["archives"][1]["url"])
     replace(script, "https://github.com/PixarAnimationStudios/OpenSubdiv/archive/v3_6_0.zip", pin["archives"][2]["url"])
+    # TBB's version string normally embeds the build host and wall-clock time.
+    tbb_download = "    with CurrentWorkingDirectory(DownloadURL(TBB_EMSCRIPTEN_URL, context, force)):\n"
+    version_script = ROOT / "patches/tbb-version-info.sh"
+    replace(script, tbb_download, tbb_download +
+            f'        shutil.copyfile({str(version_script)!r}, "build/version_info_linux.sh")\n')
     # The upstream bootstrap references an Apple-only helper on Linux.
     replace(script, "if MacOS() or Linux():\n    if apple_utils.IsHostArm():", "if MacOS():\n    if apple_utils.IsHostArm():")
     # Fail closed for any download not preverified in the lock.
@@ -70,6 +75,7 @@ def compile_usd():
             '        if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")\n'
             '            target_link_libraries(${NAME} INTERFACE "$<LINK_LIBRARY:LOAD_PLUGIN,${NAME}_internal>")\n'
             '        else()\n'
+            '            target_link_options(${NAME} INTERFACE "-Wl,--whole-archive,$<TARGET_FILE:${NAME}_internal>,--no-whole-archive")\n'
             '            target_link_libraries(${NAME} INTERFACE ${NAME}_internal)\n'
             '        endif()')
     # Tint and all of its DEPS are immutable Git revisions. The upstream
@@ -82,19 +88,45 @@ def compile_usd():
     # Export the filesystem bridge used by Studio without modifying generated
     # minified code or suppressing runtime error handling.
     cmake = source / "pxr/usdImaging/hdEmscripten/CMakeLists.txt"
+    replace(cmake, "target_link_options(hdEmscripten_internal", "target_include_directories(hdEmscripten_internal PRIVATE \"${PROJECT_SOURCE_DIR}\")\ntarget_link_options(hdEmscripten_internal")
     replace(cmake, "-s MODULARIZE=1 -lembind", "-s MODULARIZE=1 -s EXPORTED_RUNTIME_METHODS=['FS'] -lembind")
+    delegate = cmake.with_name("webRenderDelegate.cpp")
+    replace(delegate, '      _rPrim = _renderDelegateInterface.call<val>("createRPrim", std::string(typeId.GetText()), id.GetAsString());',
+            '      // Hydra uses a property path for synthetic instancer prototypes.\n'
+            '      const auto scenePath = id.IsPropertyPath()\n'
+            '          ? id.GetPrimPath().AppendChild(id.GetNameToken()) : id;\n'
+            '      _rPrim = _renderDelegateInterface.call<val>("createRPrim", std::string(typeId.GetText()), scenePath.GetString());')
+    replace(delegate, "        _UpdateInstancer(delegate, dirtyBits);",
+            '        if (*dirtyBits & (HdChangeTracker::DirtyVisibility | HdChangeTracker::DirtyRenderTag)) {\n'
+            '            const bool visible = delegate->GetVisible(id);\n'
+            '            const auto renderTag = delegate->GetRenderTag(id).GetString();\n'
+            '            runInMainThread([&]() { _rPrim.call<void>("setVisibilityState", visible, renderTag); });\n'
+            '        }\n\n'
+            '        _UpdateInstancer(delegate, dirtyBits);')
+    bindings = cmake.with_name("emHdBindings.cpp")
+    replace(bindings, '#include "webSyncDriver.h"', '#include "webSyncDriver.h"\n#include "pxr/base/plug/registry.h"')
+    replace(bindings, "EMSCRIPTEN_BINDINGS(test_usd_imaging_emscripten) {",
+            'EMSCRIPTEN_BINDINGS(test_usd_imaging_emscripten) {\n'
+            '  function("registerViewerPlugins", +[]() {\n'
+            '    pxr::PlugRegistry::GetInstance().RegisterPlugins("/usd/plugInfo.json");\n'
+            '  });')
+    driver = cmake.with_name("webSyncDriver.h")
+    replace(driver, '#include "webRenderDelegate.h"', '#include "webRenderDelegate.h"\n#include <stdexcept>')
+    replace(driver, '        _renderIndex = HdRenderIndex::New', '        if (!usdStage) {\n            throw std::runtime_error("OpenUSD could not open the stage");\n        }\n\n        _renderIndex = HdRenderIndex::New')
+    # Preview can open read-only USDZ packages. Keep skinning opinions in memory.
+    replace(driver, "        _stage->Save();\n", "")
     run("python3", str(script), "--build-target", "wasm", "--build-variant", "release",
         "--js-bindings", "--no-tests", "--no-examples", "--no-tutorials",
         "--no-tools", "--no-python", "--no-usdview", "--no-ptex",
         "--no-openvdb", "--no-materialx", "--no-alembic", "--no-draco",
-        "--generator", "Unix Makefiles", "-j", "2", "--src", str(downloads),
+        "--generator", "Unix Makefiles", "-j", str(min(8, os.cpu_count() or 2)), "--src", str(downloads),
         str(WORK / "usd-install"), cwd=source)
     for name in ("emHdBindings.js", "emHdBindings.wasm", "emHdBindings.data", "emHdBindings.worker.js"):
         shutil.copyfile(WORK / "usd-install/bin" / name, OUT / name)
     # Legacy integration expects a global factory and filesystem convenience
     # functions. Adapt the public Module API, not the compiler's internals.
     with (OUT / "emHdBindings.js").open("a") as stream:
-        stream.write("\nif(typeof globalThis !== 'undefined') { globalThis['NEEDLE:USD:GET'] = async (...args) => { const module = await getUsdModule(...args); for (const name of ['readdir', 'analyzePath', 'createPath', 'createDataFile', 'unlink']) module['FS_' + name] = module.FS[name].bind(module.FS); return module; }; }\n")
+        stream.write("\nif(typeof globalThis !== 'undefined') { globalThis['NEEDLE:USD:GET'] = async (...args) => { const module = await getUsdModule(...args); module.registerViewerPlugins(); for (const name of ['readdir', 'analyzePath', 'createPath', 'createDataFile', 'unlink']) module['FS_' + name] = module.FS[name].bind(module.FS); return module; }; }\n")
 
 def compile_mujoco():
     pin = LOCK["mujocoCandidate"]
