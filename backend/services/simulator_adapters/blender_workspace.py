@@ -173,6 +173,46 @@ def write_blender_workspace_artifacts(
     )
 
 
+def _preserve_visual_materials(robot: yourdfpy.URDF, tree: dict) -> None:
+    """Keep authored linear RGBA values instead of quantized STL vertex colors."""
+    named = {material.name: material for material in robot.robot.materials}
+    nodes = tree["nodes"]
+    links = {node["name"]: node for node in nodes if "mesh" not in node}
+    materials = tree.setdefault("materials", [])
+    slots = {}
+    for link in robot.robot.links:
+        node = links.get(link.name)
+        if not node:
+            continue
+        visuals = [nodes[index] for index in node.get("children", []) if "mesh" in nodes[index]]
+        if len(visuals) != len(link.visuals):
+            continue
+        for visual, child in zip(link.visuals, visuals):
+            material = visual.material
+            if material is None:
+                continue
+            if material.color is None:
+                material = named.get(material.name)
+            if material is None or material.color is None:
+                continue
+            primitive = tree["meshes"][child["mesh"]]["primitives"][0]
+            if "material" in primitive or "COLOR_0" not in primitive["attributes"]:
+                continue
+            rgba = tuple(float(value) for value in material.color.rgba)
+            key = (material.name, rgba)
+            if key not in slots:
+                slots[key] = len(materials)
+                materials.append({
+                    "name": material.name or link.name,
+                    "pbrMetallicRoughness": {"baseColorFactor": list(rgba), "metallicFactor": 0.0},
+                    "alphaMode": "BLEND" if rgba[3] < 1 else "OPAQUE",
+                })
+            primitive["material"] = slots[key]
+            del primitive["attributes"]["COLOR_0"]
+    if not materials:
+        tree.pop("materials")
+
+
 def _write_robot_glb_reference(
     robot_urdf_path: Path,
     robot_glb_path: Path,
@@ -191,7 +231,7 @@ def _write_robot_glb_reference(
     node_count = len(scene.graph.nodes_geometry)
     if geometry_count == 0 or node_count == 0:
         return None
-    exported = scene.export(file_type="glb")
+    exported = scene.export(file_type="glb", tree_postprocessor=lambda tree: _preserve_visual_materials(robot, tree))
     if isinstance(exported, bytes | bytearray):
         glb_bytes = bytes(exported)
     else:

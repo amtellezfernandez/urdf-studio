@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,31 @@ async function loadedPose(page) {
     const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
     const { joint_2, joint_3 } = useJointStore.getState().jointValues;
     return [joint_2, joint_3];
+  });
+}
+
+async function linkTransforms(page) {
+  return page.evaluate(async () => {
+    const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
+    if (!fiber) return null;
+    const { _roots } = await import(fiber.name);
+    for (const root of _roots.values()) {
+      let robot;
+      root.store.getState().scene.traverseVisible(node => {
+        if (node.isURDFRobot && node.links.tool_flange) robot = node;
+      });
+      if (!robot) continue;
+      robot.updateWorldMatrix(true, true);
+      const base = robot.links.base_link.matrixWorld.clone().invert();
+      const transforms = {};
+      for (const [name, link] of Object.entries(robot.links)) {
+        const visuals = link.children.filter(child => child.isURDFVisual);
+        if (!visuals.length || visuals.some(visual => !visual.children.length)) return null;
+        transforms[name] = base.clone().multiply(link.matrixWorld).elements;
+      }
+      return transforms;
+    }
+    return null;
   });
 }
 
@@ -95,6 +121,7 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
   await page.addInitScript(() => localStorage.setItem("urdf-studio-optional-runtime-onboarding-v1", "seen"));
   await page.goto(process.env.STUDIO_URL ?? "http://127.0.0.1:5173");
   await page.getByLabel("Select robot simulation files folder").setInputFiles(folder);
@@ -107,8 +134,10 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   for (const name of ["joint_2", "joint_3"]) {
     await page.getByText(name, { exact: true }).first().click();
     const slider = page.getByRole("slider", { name: "Move " + name });
+    const before = Number(await slider.inputValue());
     await slider.press(name === "joint_2" ? "PageDown" : "PageUp");
     pose.push(Number(await slider.inputValue()));
+    assert.notEqual(pose.at(-1), before);
   }
   assert.ok(pose.every(value => value !== 0));
   const pending = page.waitForResponse(r => r.url().endsWith("/usd/convert-urdf"));
@@ -184,4 +213,29 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   const { link_6: flange, ...otherLinks } = appearance;
   assert.deepEqual(await linkAppearance(text), { ...otherLinks, tool_flange: flange });
   await recoveredPreflight;
+  await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+  await page.getByRole("button", { name: "Close URDF editor" }).click();
+  let transforms;
+  await expect.poll(async () => {
+    transforms = await linkTransforms(page);
+    return transforms && Object.keys(transforms).length;
+  }, { timeout: 90000 }).toBe(7);
+  const download = page.waitForEvent("download", { timeout: 90000 });
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export GLB", exact: true }).click();
+  const file = await download;
+  const glb = join(folder, "recovered.glb");
+  await file.saveAs(glb);
+  const expectedPath = join(folder, "expected.json");
+  await writeFile(expectedPath, JSON.stringify({
+    transforms, appearance: { ...otherLinks, tool_flange: flange }, pose,
+  }));
+  const args = ["tools/usd-viewer/check-n220-glb.py", glb, expectedPath];
+  if (process.env.BLENDER_PATH) {
+    execFileSync(process.env.BLENDER_PATH, [
+      "--background", "--factory-startup", "--python-exit-code", "1", "--python", args[0], "--", ...args.slice(1),
+    ], { stdio: "inherit" });
+  } else {
+    execFileSync(process.env.PYTHON ?? "python", args, { stdio: "inherit" });
+  }
 });
