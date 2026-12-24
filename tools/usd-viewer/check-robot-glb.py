@@ -410,8 +410,10 @@ if __name__ == "__main__":
         if "--live-limits" in sys.argv:
             import bpy
 
-            bpy.ops.wm.open_mainfile(filepath=str(path), use_scripts=False)
-            print("Checking live rotation fields after reopening")
+            assert not bpy.app.autoexec_fail, bpy.app.autoexec_fail_message
+            assert bpy.data.texts["blender_angle_limits.py"].use_module
+            assert sum(fn.__name__ == "clamp_angle_fields" for fn in bpy.app.handlers.depsgraph_update_post) == 1
+            print("Checking embedded rotation limits in a fresh Blender session")
         check_appearance(None, expected)
         check_limits(expected["urdf"], joints)
         check_motion(joints, expected.get("follow"), use_rotate_tool=True)

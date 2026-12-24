@@ -214,7 +214,7 @@ def test_open_blender_rig_uses_live_limits(tmp_path: Path) -> None:
     command = launch.call_args.args[0]
     assert "--disable-autoexec" in command
     assert str(tmp_path / "robot.blend") in command
-    assert Path(command[command.index("--python") + 1]).name == "blender_rig.py"
+    assert Path(command[command.index("--python") + 1]).name == "blender_angle_limits.py"
 
 
 def _export_glb(urdf, positions, *, blender_rig=False, open_rig=False):

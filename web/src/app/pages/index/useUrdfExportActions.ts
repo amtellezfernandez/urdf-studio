@@ -111,7 +111,11 @@ export const useUrdfExportActions = ({
       }
       const name = resolveUrdfExportFileName({ resolvedRobotName, robotName });
       downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, action === "blend" ? ".blend" : ".glb"));
-      toast.success(action === "blend" ? "Exported Blender rig" : "Exported GLB");
+      toast.success(action === "blend" ? "Exported Blender rig" : "Exported GLB", {
+        description: action === "blend"
+          ? "For live angle fields, trust this file when opening it in Blender."
+          : undefined,
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not export the robot.");
     } finally {

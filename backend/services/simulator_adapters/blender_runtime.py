@@ -62,7 +62,7 @@ def open_blender_rig(blend: Path) -> None:
     # Keep the opened document outside the request's temporary directory.
     directory = Path(mkdtemp(prefix="urdf-studio-blender-"))
     destination = directory / "robot.blend"
-    script = Path(__file__).resolve().parents[1] / "blender_rig.py"
+    script = Path(__file__).resolve().parents[1] / "blender_angle_limits.py"
     try:
         shutil.copyfile(blend, destination)
         subprocess.Popen(
