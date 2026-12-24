@@ -126,8 +126,19 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
             first, second, coords = bake_pair(primary, uv_sets[uv_indices[slot]], source, scalar)
             channels[partner], channels[slot] = first, second
             if coords is not primary:
-                packed_uv[partner] = len(uv_sets)
-                uv_sets.append(coords)
+                index = next((i for i, uv in enumerate(uv_sets) if np.array_equal(uv, coords)), len(uv_sets))
+                if index == len(uv_sets):
+                    uv_sets.append(coords)
+                packed_uv[partner] = index
+
+    # Trimesh's robot export retains only TEXCOORD_0. Put the baked layout
+    # there and remap the original Studio maps to their new indices.
+    first_uv = packed_uv.get("diffuseColor", packed_uv.get("roughness", 0))
+    if first_uv:
+        uv_sets[0], uv_sets[first_uv] = uv_sets[first_uv], uv_sets[0]
+        remap = {0: first_uv, first_uv: 0}
+        packed_uv = {slot: remap.get(index, index) for slot, index in packed_uv.items()}
+        separate = {key: (image, remap.get(index, index)) for key, (image, index) in separate.items()}
 
     base = channels.get("diffuseColor")
     if "opacity" in channels:

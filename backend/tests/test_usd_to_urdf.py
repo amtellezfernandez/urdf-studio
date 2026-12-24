@@ -296,6 +296,64 @@ def test_overlapping_uv_islands_bake_to_separate_tiles(mode) -> None:
         assert baked.getpixel((int(u * baked.width), int((1 - v) * baked.height))) == expected
 
 
+def test_blender_robot_preserves_conflicting_uv_islands(tmp_path: Path) -> None:
+    from PIL import Image
+    import trimesh
+    from backend.services.simulator_adapters.blender_workspace import _write_robot_glb_reference
+
+    fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/split-maps-arm.usdz"
+    with ZipFile(fixture) as package:
+        package.extractall(tmp_path)
+    source = tmp_path / "painted.usda"
+    stage = Usd.Stage.Open(str(source))
+    mesh = UsdGeom.Mesh.Get(stage, "/Robot/arm/mesh")
+    n = 32
+    u, v = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, n + 1))
+    u, v = u.ravel(), v.ravel()
+    mesh.GetPointsAttr().Set(np.column_stack((np.r_[u - 1, u], np.tile(v, 2), np.zeros(2 * len(u)))).astype("f"))
+    indices = np.arange(len(u)).reshape(n + 1, n + 1)[:-1, :-1].ravel()
+    indices = np.r_[indices, indices + len(u)]
+    faces = np.stack((indices, indices + 1, indices + n + 2, indices + n + 1), axis=1)
+    mesh.GetFaceVertexCountsAttr().Set([4] * len(indices))
+    mesh.GetFaceVertexIndicesAttr().Set(faces.ravel().astype("i"))
+    primvars = UsdGeom.PrimvarsAPI(mesh)
+    st = primvars.GetPrimvar("st")
+    st.BlockIndices()
+    st.SetInterpolation("vertex")
+    st.Set(np.tile(np.column_stack((u, v)), (2, 1)).astype("f"))
+    primvars.GetPrimvar("detail").Set(np.column_stack((np.r_[u, u + 1 / 64], np.tile(v, 2))).astype("f"))
+    primvars.GetPrimvar("metalUV").Set(np.column_stack((np.tile(1 - u, 2), np.r_[v, v + 1 / 64])).astype("f"))
+    UsdShade.Shader.Get(stage, "/Robot/Paint/Surface").GetInput("normal").ClearSources()
+    stage.Save()
+    stripes = np.tile((np.arange(128) // 2 % 2 * 255).astype(np.uint8), (128, 1))
+    Image.fromarray(stripes).convert("RGB").save(tmp_path / "mask.png")
+    Image.fromarray(stripes.T).convert("RGB").save(tmp_path / "metal.png")
+    result = convert_usd_to_urdf(source)
+    urdf = tmp_path / "robot.urdf"
+    urdf.write_text(result["urdf"])
+    for path, data in result["meshAssets"].items():
+        target = tmp_path / path
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(base64.b64decode(data))
+    glb = tmp_path / "robot.glb"
+    _write_robot_glb_reference(urdf, glb, joint_positions={})
+    scene = trimesh.load(glb, force="scene")
+    arm = next(mesh for mesh in scene.geometry.values() if len(mesh.faces) > 2)
+    assert len(arm.faces) == 4 * n * n
+    material = arm.visual.material
+    for side in (0, 1):
+        chosen = arm.vertices[:, 0] <= 0 if side == 0 else arm.vertices[:, 0] >= 0
+        uv = arm.visual.uv[chosen]
+        uv = uv[uv[:, 0] < 0.5 if side == 0 else uv[:, 0] > 0.5]
+        for image, channel in ((material.baseColorTexture, 3), (material.metallicRoughnessTexture, 2)):
+            pixels = np.asarray(image)[::-1, :, channel]
+            low, high = np.rint(np.array([uv.min(0), uv.max(0)]) * image.size).astype(int)
+            region = pixels[low[1]:high[1], low[0]:high[0]]
+            line = region[len(region) // 2] if channel == 3 else region[::-1, region.shape[1] // 2]
+            assert np.count_nonzero(np.diff(line > 127)) == 63
+            assert bool(line[0] > 127) == bool(side)
+
+
 def test_dense_uv_bake_preserves_fine_stripes_and_orientation() -> None:
     from PIL import Image
     from backend.services.usd_texture_bake import bake_pair

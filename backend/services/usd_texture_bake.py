@@ -87,8 +87,62 @@ def _rasterize(primary, secondary, scalar, resolution):
     return Image.fromarray(values)
 
 
+def _island_atlas(primary, secondary, color, scalar):
+    """Keep connected faces together when different islands reuse the same UVs."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    # A seam in either map must break connectivity, even if the other map
+    # shares the same position. Connect the three corners of every triangle.
+    pairs = np.concatenate((primary, secondary), axis=2).reshape(-1, 4)
+    vertices, ids = np.unique(pairs, axis=0, return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    graph = coo_matrix((np.ones(2 * len(ids), dtype=np.uint8),
+                        (np.repeat(ids[:, 0], 2), ids[:, 1:].ravel())),
+                       shape=(len(vertices), len(vertices)))
+    count, labels = connected_components(graph, directed=False)
+    if count < 2 or count > 256:
+        return None
+    groups = labels[ids[:, 0]]
+    columns = math.ceil(math.sqrt(count))
+    rows = math.ceil(count / columns)
+    size = max(color.width, color.height, scalar.width, scalar.height)
+    tile = min(max(2 * size, 128), 4096 // columns) + 4
+    width, height = tile * columns, tile * rows
+    colors = np.zeros((height, width) + np.asarray(color).shape[2:], dtype=np.uint8)
+    values = np.zeros((height, width), dtype=np.uint8)
+    coordinates = np.empty_like(primary)
+    for index in range(count):
+        selection = groups == index
+        island = primary[selection]
+        low, high = island.min(axis=(0, 1)), island.max(axis=(0, 1))
+        if np.any(high == low):
+            return None
+        local = (island - low) / (high - low)
+        detail = secondary[selection]
+        resolution = tile - 4
+        baked = _rasterize(local, detail, scalar, resolution)
+        if baked is None:
+            return None
+        # The primary image can itself be tiled or cover just part of the UV domain.
+        grid = (np.arange(resolution) + 0.5) / resolution
+        x, y = np.meshgrid(grid, 1 - grid)
+        source = np.stack((x, y), axis=-1) * (high - low) + low
+        pixels = _sample(color, source)
+        left, top = index % columns * tile, index // columns * tile
+        region = np.s_[top:top + tile, left:left + tile]
+        padding = [(2, 2), (2, 2)] + [(0, 0)] * (pixels.ndim - 2)
+        colors[region] = np.pad(pixels, padding, mode="edge")
+        values[region] = np.pad(np.asarray(baked), 2, mode="edge")
+        coordinates[selection] = (local * resolution + [left + 2, height - top - tile + 2]) / [width, height]
+    return Image.fromarray(colors), Image.fromarray(values), coordinates
+
+
 def _atlas(primary, secondary, color, scalar):
     """Use a padded tile per triangle when one UV island maps to multiple locations."""
+    islands = _island_atlas(primary, secondary, color, scalar)
+    if islands is not None:
+        return islands
     count = len(primary)
     columns = math.ceil(math.sqrt(count))
     rows = math.ceil(count / columns)
