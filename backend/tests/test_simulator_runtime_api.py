@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,6 @@ import uuid
 from types import SimpleNamespace
 from typing import cast, get_args
 from unittest.mock import patch
-from zipfile import ZipFile
 
 import pytest
 
@@ -218,16 +216,17 @@ def _check_glb_export(tmp_path, urdf, positions, follow=None):
     if blender := os.getenv("BLENDER_PATH"):
         command = [blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python"]
     subprocess.run([*command, checker, "--", glb, expected], check=True)
-    if "<mimic" in urdf:
-        bundle = _export_glb(urdf, positions, blender_rig=True)
-        assert bundle.status_code == 200
-        assert bundle.headers["content-type"] == "application/zip"
-        with ZipFile(BytesIO(bundle.content)) as archive:
-            assert archive.read("robot.glb") == response.content
-            script = tmp_path / "import_robot.py"
-            script.write_bytes(archive.read("import_robot.py"))
-        if blender:
-            subprocess.run([*command, script, "--python", checker, "--", "--rig", glb, expected], check=True)
+    if blender and "<mimic" in urdf:
+        with patch.dict(os.environ, {"URDF_STUDIO_BLENDER_PATH": blender}):
+            rig = _export_glb(urdf, positions, blender_rig=True)
+        assert rig.status_code == 200, rig.text
+        assert rig.headers["content-type"] == "application/x-blender"
+        blend = tmp_path / "download.blend"
+        blend.write_bytes(rig.content)
+        subprocess.run([
+            blender, "-b", "--disable-autoexec", blend, "--python-exit-code", "1",
+            "--python", checker, "--", "--rig", blend, expected,
+        ], check=True)
 
 
 def _world_package_payload() -> dict:

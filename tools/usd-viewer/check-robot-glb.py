@@ -265,13 +265,17 @@ def check_rig(path, joints, mimics):
 
     objects = controls()
     assert set(objects) == set(joints)
+    active = bpy.context.view_layer.objects.active
+    assert active["joint_name"] not in mimics and active.select_get()
+    assert bpy.context.scene.transform_orientation_slots[0].type == "LOCAL"
+    assert all(image.packed_file for image in bpy.data.images if image.source == "FILE")
     initial = {obj.name: obj.matrix_world.copy() for obj in bpy.context.scene.objects}
     for name, (parent, child, _, _, frame, _) in joints.items():
         basis = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
         local = initial[parent].inverted() @ initial[child]
         np.testing.assert_allclose(basis.T @ np.array(local) @ basis, frame, atol=1e-6)
     move(objects, 0.01, use_move_tool=True)
-    saved = str(path.with_suffix(".blend"))
+    saved = str(path.with_name("edited.blend"))
     bpy.ops.wm.save_as_mainfile(filepath=saved)
     bpy.ops.wm.open_mainfile(filepath=saved, use_scripts=False)
     move(controls(), -0.005)
@@ -346,11 +350,11 @@ if __name__ == "__main__":
     path = Path(sys.argv[-2])
     expected = json.loads(Path(sys.argv[-1]).read_text())
     joints, mimics = joint_frames(expected["urdf"], expected["positions"])
-    tree, binary = read_glb(path)
-    check_file(tree, joints, mimics)
     if "--rig" in sys.argv:
         check_rig(path, joints, mimics)
         sys.exit(0)
+    tree, binary = read_glb(path)
+    check_file(tree, joints, mimics)
     if "bpy" in sys.modules:
         import bpy
 

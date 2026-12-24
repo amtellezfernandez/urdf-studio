@@ -71,7 +71,7 @@ export function FileUtilsMenus({
           )}
           {onExportBlenderRig && (
             <DropdownMenuItem onClick={onExportBlenderRig} className={menuItemClass}>
-              Export Blender rig
+              Export Blender rig (.blend)
             </DropdownMenuItem>
           )}
           {showAssemblyExportAction && onExportAssemblyUrdf ? (

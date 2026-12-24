@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import json
 import math
-from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
-from zipfile import ZipFile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
@@ -29,6 +27,7 @@ from backend.services.simulator_adapters import (
     normalize_simulator_workspace_prepare_request,
     prepare_simulator_workspace,
 )
+from backend.services.simulator_adapters.blender_runtime import write_blender_rig
 from backend.services.simulator_adapters.blender_workspace import _write_robot_glb_reference
 from backend.services.simulator_adapters.workspace_asset_staging import write_workspace_asset_file
 
@@ -59,7 +58,7 @@ async def export_robot_glb(
     blender_rig: bool = Form(False),
     _access: None = Depends(require_simulator_operator_access_async),
 ) -> Response:
-    """Assemble converted Studio visuals without starting a Blender workspace."""
+    """Export a portable GLB or a native Blender file with live mimic drivers."""
     try:
         joints = json.loads(joint_values)
         if not isinstance(joints, dict) or not all(
@@ -97,12 +96,9 @@ async def export_robot_glb(
             if not result:
                 raise ValueError("The robot has no visual geometry.")
             if blender_rig:
-                bundle = BytesIO()
-                with ZipFile(bundle, "w") as archive:
-                    archive.write(output, "robot.glb")
-                    script = Path(__file__).resolve().parents[1] / "services" / "blender_rig.py"
-                    archive.write(script, "import_robot.py")
-                return Response(bundle.getvalue(), media_type="application/zip")
+                blend = folder / "robot.blend"
+                await run_in_threadpool(write_blender_rig, output, blend)
+                return Response(blend.read_bytes(), media_type="application/x-blender")
             return Response(output.read_bytes(), media_type="model/gltf-binary")
     except (ValueError, ET.ParseError, OSError, RuntimeError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

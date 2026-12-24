@@ -35,6 +35,25 @@ def resolve_blender_executable(configured_path: str = "") -> str | None:
     return None
 
 
+def write_blender_rig(glb: Path, destination: Path) -> None:
+    blender = resolve_blender_executable()
+    if not blender:
+        raise RuntimeError(f"Blender is required for .blend export. Install it or set {BLENDER_PATH_ENV}.")
+    script = Path(__file__).resolve().parents[1] / "blender_rig.py"
+    try:
+        result = subprocess.run(
+            [blender, "--background", "--factory-startup", "--disable-autoexec",
+             "--python-exit-code", "1", "--python", str(script), "--", str(glb), str(destination)],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Blender export timed out after 120 seconds.") from exc
+    if result.returncode or not destination.is_file() or not destination.stat().st_size:
+        raise RuntimeError("Blender could not save the robot rig.")
+
+
 def _blender_executable_candidates() -> Iterable[str]:
     seen: set[str] = set()
     for candidate in (

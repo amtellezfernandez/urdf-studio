@@ -105,8 +105,8 @@ export const useUrdfExportActions = ({
       );
       await assertBackendResponseOk(response, `Could not export the robot ${label}.`);
       const name = resolveUrdfExportFileName({ resolvedRobotName, robotName });
-      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, blenderRig ? "-blender.zip" : ".glb"));
-      toast.success(blenderRig ? "Unzip and run import_robot.py in Blender" : "Exported GLB");
+      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, blenderRig ? ".blend" : ".glb"));
+      toast.success(blenderRig ? "Exported Blender rig" : "Exported GLB");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not export the robot.");
     } finally {

@@ -1,4 +1,5 @@
-"""Run in Blender with robot.glb beside this script to import an editable robot."""
+"""Build a self-contained Blender file from a Studio GLB in a background process."""
+import sys
 from pathlib import Path
 
 import bpy
@@ -41,6 +42,12 @@ def install_mimic_drivers(objects):
         target.id = controls[source]
         target.data_path = f"{channels[source]}[2]"
         driver.expression = f"travel * {float(mimic['multiplier'])!r}"
+    if followers:
+        bpy.ops.object.select_all(action="DESELECT")
+        active = next(obj for name, obj in controls.items() if name in coupled and name not in followers)
+        active.select_set(True)
+        bpy.context.view_layer.objects.active = active
+        bpy.context.scene.transform_orientation_slots[0].type = "LOCAL"
     bpy.context.view_layer.update()
 
 
@@ -58,6 +65,8 @@ def import_robot(path):
 
 
 if __name__ == "__main__":
-    editor = bpy.context.space_data
-    script = editor.text.filepath if editor and editor.type == "TEXT_EDITOR" else __file__
-    import_robot(Path(bpy.path.abspath(script)).resolve().with_name("robot.glb"))
+    source, destination = map(Path, sys.argv[sys.argv.index("--") + 1:])
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    import_robot(source)
+    bpy.ops.file.pack_all()
+    bpy.ops.wm.save_as_mainfile(filepath=str(destination), check_existing=False)
