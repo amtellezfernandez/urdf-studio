@@ -5,6 +5,8 @@ on:
     paths:
       - "web/public/usd-viewer/**"
       - "web/src/features/layout/**"
+      - "web/src/features/urdf/editor/**"
+      - "web/src/features/urdf/loader/**"
       - "web/src/app/pages/**"
       - "backend/api/usd_import.py"
       - "backend/services/usd*.py"
@@ -20,6 +22,8 @@ on:
     paths:
       - "web/public/usd-viewer/**"
       - "web/src/features/layout/**"
+      - "web/src/features/urdf/editor/**"
+      - "web/src/features/urdf/loader/**"
       - "web/src/app/pages/**"
       - "backend/api/usd_import.py"
       - "backend/services/usd*.py"
@@ -76,6 +80,7 @@ jobs:
           curl --retry 40 --retry-connrefused --retry-delay 1 --max-time 5 -fsS "$STUDIO_URL/" >/dev/null
           npm run test:usd:n220
           npm run test:usd:layer-order
+          npm run test:usd:n220-conversion
           node --test tools/usd-viewer/test-mujoco-runtime.mjs
       - name: Show Studio logs on failure
         if: failure()

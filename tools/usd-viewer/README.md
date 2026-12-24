@@ -33,7 +33,7 @@ rendered world transforms after opening the second USDZ alone.
 Robot asset by Comau, distributed under CC BY 4.0. Studio edits the pose
 and packages the source layers. [Original N220-27 dataset at the fixture revision](https://huggingface.co/datasets/Comau/N220-27/tree/23af882268334b945e36955107603f904b83d554).
 
-The **N-220-27 USDZ regression** GitHub Actions workflow runs this test and the six pose-layer orders on
+The **N-220-27 USDZ regression** GitHub Actions workflow runs this test, the six pose-layer orders, and the conversion check on
 pull requests and pushes to `urdf-studio-main` or `main` that touch the viewer, export code, or
 test inputs. It also supports manual runs.
 
@@ -43,3 +43,7 @@ With Studio running, use `npm run test:usd:layer-order`. The test opens a base
 USD and two successive pose layers in all six input orders. Each case uses a
 fresh browser context and checks the rendered elbow position. It accepts the
 same `STUDIO_URL` and `CHROME_PATH` overrides as the N-220-27 regression.
+
+Run the conversion check with `npm run test:usd:n220-conversion`. It clicks
+**Convert to URDF**, verifies all seven link names, saves a rename from
+`link_6` to `tool_flange`, and reopens the editor to verify the edit.
