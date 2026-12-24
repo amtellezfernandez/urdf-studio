@@ -93,6 +93,23 @@ async def _request_json(
         return await client.request(method, path, **kwargs)
 
 
+@pytest.mark.parametrize("filename,content", [
+    ("../arm.stl", b"invalid"),
+    ("arm.glb", b"glTF"),
+    ("arm.stl", None),
+])
+def test_glb_export_rejects_unsafe_or_missing_assets(filename, content) -> None:
+    urdf = f'<robot name="arm"><link name="base"><visual><geometry><mesh filename="{filename}"/></geometry></visual></link></robot>'
+    with _patch_security_settings():
+        response = asyncio.run(_request_json(
+            "POST", "/simulators/blender/export-glb",
+            headers=_operator_headers(),
+            data={"source_urdf": urdf, "joint_values": "{}"},
+            files={"files": (filename if content else "other.stl", content or b"other")},
+        ))
+    assert response.status_code == 422
+
+
 def _world_package_payload() -> dict:
     return {
         "schema_version": WORLD_SCENE_PACKAGE_SCHEMA_VERSION_V1,

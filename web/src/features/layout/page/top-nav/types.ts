@@ -23,6 +23,7 @@ export type TopNavBarProps = {
   onConvertNativeUsdToUrdf?: () => void;
   onGoHome?: () => void;
   onExportAssemblyUrdf?: () => void;
+  onExportGlb?: () => void;
   showMenus: boolean;
   openExportDialog: () => void;
   onSave: () => void;

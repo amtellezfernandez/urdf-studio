@@ -397,7 +397,7 @@ def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:
         assert float(inertial.find("mass").get("value")) == pytest.approx(mass.GetMassAttr().Get())
         center = Gf.Vec3d(*map(float, inertial.find("origin").get("xyz").split()))
         joint = child_frames.get(path)
-        rotation = Gf.Rotation(Gf.Quatd(joint.GetLocalRot1Attr().Get())) if joint else Gf.Rotation()
+        rotation = Gf.Rotation(Gf.Quatd(joint.GetLocalRot1Attr().Get())) if joint else Gf.Rotation(Gf.Quatd(1))
         offset = Gf.Vec3d(joint.GetLocalPos1Attr().Get()) if joint else Gf.Vec3d(0)
         np.testing.assert_allclose(rotation.TransformDir(center) + offset, mass.GetCenterOfMassAttr().Get(), atol=1e-8)
         inertia = inertial.find("inertia")

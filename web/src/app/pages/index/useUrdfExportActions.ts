@@ -1,7 +1,13 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { toast } from "sonner";
 
 import { downloadTextDocument } from "@/app/pages/index/useWorldSceneManager";
+import { downloadBlobDocument } from "@/app/pages/index/worldSceneManagerHelpers";
+import { API_BASE_URL } from "@/shared/config/api";
+import { guardedFetch } from "@/shared/lib/backendGuard";
+import { assertBackendResponseOk } from "@/shared/lib/backendResponse";
+import { useJointStore } from "@/shared/store/useJointStore";
+import type { MeshFiles } from "@/shared/types/feature";
 
 type DownloadDocument = (content: string, filename: string, mimeType: string) => void;
 
@@ -13,6 +19,7 @@ type DraftExportContent = {
 
 type UseUrdfExportActionsParams = DraftExportContent & {
   downloadDocument?: DownloadDocument;
+  meshFiles?: MeshFiles;
   resolvedRobotName?: string | null;
   robotName?: string | null;
 };
@@ -51,9 +58,11 @@ export const useUrdfExportActions = ({
   downloadDocument = downloadTextDocument,
   getBaseExportContent,
   inertialDraftContent,
+  meshFiles,
   resolvedRobotName,
   robotName,
 }: UseUrdfExportActionsParams) => {
+  const exportingGlb = useRef(false);
   const getResolvedExportUrdfContent = useCallback(
     () =>
       resolveCurrentUrdfExportContent({
@@ -79,7 +88,32 @@ export const useUrdfExportActions = ({
     toast.success("Exported URDF");
   }, [downloadDocument, getResolvedExportUrdfContent, resolvedRobotName, robotName]);
 
+  const handleExportGlb = useCallback(async () => {
+    if (!meshFiles || exportingGlb.current) return;
+    exportingGlb.current = true;
+    try {
+      const form = new FormData();
+      form.append("source_urdf", getResolvedExportUrdfContent());
+      form.append("joint_values", JSON.stringify(useJointStore.getState().jointValues));
+      for (const [path, blob] of Object.entries(meshFiles)) form.append("files", blob, path);
+      const response = await guardedFetch(
+        `${API_BASE_URL}/simulators/blender/export-glb`,
+        { method: "POST", body: form },
+        { requiredBackends: ["core-api"], context: "Export GLB" }
+      );
+      await assertBackendResponseOk(response, "Could not export the robot GLB.");
+      const name = resolveUrdfExportFileName({ resolvedRobotName, robotName });
+      downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, ".glb"));
+      toast.success("Exported GLB");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not export the robot GLB.");
+    } finally {
+      exportingGlb.current = false;
+    }
+  }, [getResolvedExportUrdfContent, meshFiles, resolvedRobotName, robotName]);
+
   return {
+    handleExportGlb,
     getResolvedExportUrdfContent,
     handleExportCurrentUrdf,
   };

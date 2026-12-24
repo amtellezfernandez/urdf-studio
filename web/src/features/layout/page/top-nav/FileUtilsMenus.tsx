@@ -14,6 +14,7 @@ import { menuContentClass, menuItemClass, menuTriggerClass } from "./menuStyles"
 type FileUtilsMenusProps = Pick<
   TopNavBarProps,
   | "openExportDialog"
+  | "onExportGlb"
   | "onSave"
   | "onRevert"
   | "canRevert"
@@ -35,6 +36,7 @@ type FileUtilsMenuActionProps = {
 
 export function FileUtilsMenus({
   openExportDialog,
+  onExportGlb,
   onSave,
   onRevert,
   canRevert,
@@ -60,6 +62,11 @@ export function FileUtilsMenus({
           <DropdownMenuItem onClick={openExportDialog} className={menuItemClass}>
             Export
           </DropdownMenuItem>
+          {onExportGlb && (
+            <DropdownMenuItem onClick={onExportGlb} className={menuItemClass}>
+              Export GLB
+            </DropdownMenuItem>
+          )}
           {showAssemblyExportAction && onExportAssemblyUrdf ? (
             <DropdownMenuItem onClick={onExportAssemblyUrdf} className={menuItemClass}>
               Export Assembly URDF

@@ -66,7 +66,7 @@ export function buildImportedSplatBackgroundObject(file: File): Omit<CreatedObje
   };
 }
 
-function downloadBlobDocument(blob: Blob, filename: string) {
+export function downloadBlobDocument(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

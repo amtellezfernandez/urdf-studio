@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -10,7 +10,7 @@ import { expect } from "playwright/test";
 const size = 1024;
 const subdivisions = 192;
 
-test("both panels preserve opacity and metallic stripes after Studio recovery", async t => {
+test("both panels preserve opacity and metallic stripes after Studio recovery and GLB export", async t => {
   const folder = await mkdtemp(join(tmpdir(), "overlapping-uv-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   execFileSync(process.env.PYTHON ?? "python", ["-c", `
@@ -45,6 +45,26 @@ write_overlapping_robot(Path(sys.argv[1]), ${subdivisions}, ${size})
   await page.getByRole("button", { name: "Recover", exact: true }).click();
   await page.getByRole("button", { name: "Close URDF editor" }).click();
   assert.deepEqual(await waitForDetail(page), first);
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  const download = page.waitForEvent("download", { timeout: 90000 });
+  await page.getByRole("menuitem", { name: "Export GLB", exact: true }).click();
+  const file = await download;
+  assert.match(file.suggestedFilename(), /\.glb$/);
+  const exported = join(folder, "recovered.glb");
+  await file.saveAs(exported);
+  const glb = await readFile(exported);
+  assert.equal(glb.toString("ascii", 0, 4), "glTF");
+  const header = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12)));
+  const paint = header.materials.find(material => material.name === "Paint");
+  assert.equal(paint.alphaMode, "BLEND");
+  assert.ok(paint.pbrMetallicRoughness.baseColorTexture);
+  assert.ok(paint.pbrMetallicRoughness.metallicRoughnessTexture);
+  if (process.env.BLENDER_PATH) {
+    execFileSync(process.env.BLENDER_PATH, [
+      "--background", "--factory-startup", "--python-exit-code", "1",
+      "--python", "tools/usd-viewer/check-overlap-blender.py", "--", exported,
+    ], { stdio: "inherit" });
+  }
 });
 
 async function panelDetail(page, size) {

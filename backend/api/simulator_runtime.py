@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import json
+import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from backend.core.simulator_security import require_simulator_operator_access_async
 from backend.models.simulator_runtime import (
@@ -20,9 +27,73 @@ from backend.services.simulator_adapters import (
     normalize_simulator_workspace_prepare_request,
     prepare_simulator_workspace,
 )
+from backend.services.simulator_adapters.blender_workspace import _write_robot_glb_reference
+from backend.services.simulator_adapters.workspace_asset_staging import write_workspace_asset_file
 
 
 router = APIRouter(prefix="/simulators", tags=["simulator-runtime"])
+
+
+def _validate_embedded_glb(content: bytes, name: str) -> None:
+    if len(content) < 20 or content[:8] != b"glTF\x02\x00\x00\x00" or content[16:20] != b"JSON":
+        raise ValueError(f"Invalid GLB: {name}")
+    length = int.from_bytes(content[12:16], "little")
+    if length > len(content) - 20 or int.from_bytes(content[8:12], "little") != len(content):
+        raise ValueError(f"Invalid GLB length: {name}")
+    header = json.loads(content[20:20 + length])
+    if not isinstance(header, dict):
+        raise ValueError(f"Invalid GLB header: {name}")
+    for key in ("images", "buffers"):
+        entries = header.get(key, [])
+        if not isinstance(entries, list) or any(not isinstance(entry, dict) or "uri" in entry for entry in entries):
+            raise ValueError("GLB assets must be self-contained.")
+
+
+@router.post("/blender/export-glb")
+async def export_robot_glb(
+    source_urdf: str = Form(...),
+    joint_values: str = Form(...),
+    files: list[UploadFile] = File(...),
+    _access: None = Depends(require_simulator_operator_access_async),
+) -> Response:
+    """Assemble converted Studio visuals without starting a Blender workspace."""
+    try:
+        joints = json.loads(joint_values)
+        if not isinstance(joints, dict) or not all(
+            type(value) in (int, float) and math.isfinite(value) for value in joints.values()
+        ):
+            raise ValueError("Invalid joint positions.")
+        if "<!DOCTYPE" in source_urdf.upper():
+            raise ValueError("Expected a URDF robot.")
+        root = ET.fromstring(source_urdf)
+        if root.tag != "robot":
+            raise ValueError("Expected a URDF robot.")
+        assets = {file.filename: file for file in files}
+        references = {node.get("filename", "") for node in root.findall(".//mesh")}
+        if not references or len(references) > 512 or len(assets) != len(files):
+            raise ValueError("Expected between 1 and 512 robot meshes.")
+        with TemporaryDirectory(prefix="urdf-studio-glb-") as directory:
+            folder = Path(directory)
+            total = 0
+            for name in references:
+                if Path(name).suffix.lower() not in {".glb", ".stl"} or name not in assets:
+                    raise ValueError(f"Missing or unsupported mesh: {name}")
+                content = await assets[name].read(256 * 1024 * 1024 + 1)
+                total += len(content)
+                if len(content) > 256 * 1024 * 1024 or total > 512 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Robot mesh package is too large.")
+                if name.lower().endswith(".glb"):
+                    _validate_embedded_glb(content, name)
+                write_workspace_asset_file(folder, name, content, error=ValueError)
+            urdf = folder / "robot.urdf"
+            urdf.write_text(source_urdf, encoding="utf-8")
+            output = folder / "robot.glb"
+            result = await run_in_threadpool(_write_robot_glb_reference, urdf, output, joint_positions=joints)
+            if not result:
+                raise ValueError("The robot has no visual geometry.")
+            return Response(output.read_bytes(), media_type="model/gltf-binary")
+    except (ValueError, ET.ParseError, OSError, RuntimeError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("", response_model=SimulatorRuntimeListResponse)

@@ -22,6 +22,7 @@ type TopNavMenusProps = Pick<
   | "isPovCamerasOverlayOpen"
   | "onCanonicalOrder"
   | "onExportAssemblyUrdf"
+  | "onExportGlb"
   | "onExportCurrentWorldSceneLayer"
   | "onExportWorldRolloutCampaign"
   | "onFixMeshPaths"
@@ -107,6 +108,7 @@ const TopNavMenus = ({
       <FileUtilsMenus
         showAssemblyExportAction={workspaceModeUi.showAssemblyActions}
         onExportAssemblyUrdf={props.onExportAssemblyUrdf}
+        onExportGlb={props.onExportGlb}
         openExportDialog={props.openExportDialog}
         onSave={props.onSave}
         onRevert={props.onRevert}
