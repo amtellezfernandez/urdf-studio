@@ -78,12 +78,18 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
 
     images = {}
     channels = {}
-    uv = None
+    uv_sets = []
+    uv_indices = {}
     for slot, (node, output) in maps.items():
         try:
             coords = _uvs(node, mesh, corners, face_ids)
-            if uv is not None and not np.array_equal(coords, uv):
-                raise ValueError("different UV sets on one visual")
+            index = next((i for i, uv in enumerate(uv_sets) if np.array_equal(coords, uv)), len(uv_sets))
+            if index == 4:
+                raise ValueError("Studio supports up to four UV sets per visual")
+            # glTF combines these pairs in one image with one coordinate set.
+            partner = {"opacity": "diffuseColor", "metallic": "roughness"}.get(slot)
+            if partner in uv_indices and uv_indices[partner] != index:
+                raise ValueError(f"{partner} and {slot} must share UVs in a packed glTF texture")
             path = str(node.GetPath())
             if path not in images:
                 images[path] = _image(node, root)
@@ -94,7 +100,9 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
                 channels[slot] = image.getchannel(output.upper())
             else:
                 raise ValueError(f"unsupported output {output}")
-            uv = coords
+            if index == len(uv_sets):
+                uv_sets.append(coords)
+            uv_indices[slot] = index
         except (ValueError, IndexError, KeyError, OSError, RuntimeError, Image.DecompressionBombError) as exc:
             warnings.add(f"Skipped {slot} texture on {mesh.GetPath()}: {exc}")
     if not channels:
@@ -122,11 +130,32 @@ def textured_glb(mesh, triangles, corners, face_ids, maps, root, name, rgba, war
     )
     # Each corner needs its own UV, even when adjacent faces share a position.
     vertices = triangles.reshape(-1, 3)
-    visual = trimesh.visual.texture.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
+    visual = trimesh.visual.texture.TextureVisuals(uv=uv_sets[0].reshape(-1, 2), material=material)
     model = trimesh.Trimesh(vertices=vertices, faces=np.arange(len(vertices)).reshape(-1, 3),
                             visual=visual, process=False)
 
-    def set_color(tree):
-        tree["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = rgba
+    # Trimesh flips V for the primary UVs only. Export the remaining sets as
+    # custom vertex attributes, then give their accessors standard glTF names.
+    for index, uv in enumerate(uv_sets[1:], 1):
+        extra = uv.reshape(-1, 2).astype(np.float32)
+        extra[:, 1] = 1 - extra[:, 1]
+        model.vertex_attributes[f"_TEXCOORD_{index}"] = extra
 
-    return trimesh.exchange.gltf.export_glb(model, include_normals=True, tree_postprocessor=set_color)
+    def set_material(tree):
+        attributes = tree["meshes"][0]["primitives"][0]["attributes"]
+        for index in range(1, len(uv_sets)):
+            attributes[f"TEXCOORD_{index}"] = attributes.pop(f"_TEXCOORD_{index}")
+        exported = tree["materials"][0]
+        pbr = exported["pbrMetallicRoughness"]
+        pbr["baseColorFactor"] = rgba
+        for target, key, slots in (
+            (pbr, "baseColorTexture", ("diffuseColor", "opacity")),
+            (pbr, "metallicRoughnessTexture", ("roughness", "metallic")),
+            (exported, "normalTexture", ("normal",)),
+            (exported, "emissiveTexture", ("emissiveColor",)),
+            (exported, "occlusionTexture", ("occlusion",)),
+        ):
+            if key in target:
+                target[key]["texCoord"] = next(uv_indices[slot] for slot in slots if slot in uv_indices)
+
+    return trimesh.exchange.gltf.export_glb(model, include_normals=True, tree_postprocessor=set_material)

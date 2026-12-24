@@ -217,6 +217,33 @@ def test_textured_arm_embeds_maps_and_preserves_collision(tmp_path: Path) -> Non
     assert all(path.endswith(".stl") for path in result["meshAssets"])
 
 
+def test_distinct_uv_sets_are_shared_by_maps_using_the_same_coordinates(tmp_path: Path) -> None:
+    fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/dual-uv-arm.usdz"
+    with ZipFile(fixture) as package:
+        package.extractall(tmp_path)
+    source = tmp_path / "painted.usda"
+    stage = Usd.Stage.Open(str(source))
+    surface = UsdShade.Shader.Get(stage, "/Robot/Paint/Surface")
+    normal = UsdShade.Shader.Get(stage, "/Robot/Paint/Normal")
+    surface.CreateInput("occlusion", Sdf.ValueTypeNames.Float).ConnectToSource(normal.ConnectableAPI(), "r")
+    surface.CreateInput("opacity", Sdf.ValueTypeNames.Float).ConnectToSource(normal.ConnectableAPI(), "a")
+    stage.Save()
+    result = convert_usd_to_urdf(source)
+    assert any("Skipped opacity texture" in warning for warning in result["report"]["warnings"])
+    glb = next(base64.b64decode(data) for name, data in result["meshAssets"].items() if name.endswith(".glb"))
+    length = struct.unpack_from("<I", glb, 12)[0]
+    tree = json.loads(glb[20:20 + length])
+    material = tree["materials"][0]
+    assert material["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] == 0
+    assert material["normalTexture"]["texCoord"] == material["occlusionTexture"]["texCoord"] == 1
+    attributes = tree["meshes"][0]["primitives"][0]["attributes"]
+    assert {key for key in attributes if "TEXCOORD" in key} == {"TEXCOORD_0", "TEXCOORD_1"}
+    accessor = tree["accessors"][attributes["TEXCOORD_1"]]
+    view = tree["bufferViews"][accessor["bufferView"]]
+    start = 28 + length + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    assert struct.unpack_from("<12f", glb, start) == (0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1)
+
+
 def test_n220_inertials_and_materials_match_usd(tmp_path: Path) -> None:
     fixture = Path(__file__).resolve().parents[2] / "tools/usd-viewer/fixtures/n-220-27-posed.usdz.gz"
     source = tmp_path / "n220.usdz"
