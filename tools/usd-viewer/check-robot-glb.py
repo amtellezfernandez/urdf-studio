@@ -7,6 +7,19 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 
+def node_matrix(node):
+    if "matrix" in node:
+        return np.array(node["matrix"]).reshape(4, 4).T
+    matrix = np.eye(4)
+    if "rotation" in node:
+        x, y, z, w = node["rotation"]
+        vector = np.array([x, y, z])
+        cross = np.cross(vector, np.eye(3)).T
+        matrix[:3, :3] += 2 * (w * cross + cross @ cross)
+    matrix[:3, 3] = node.get("translation", [0, 0, 0])
+    return matrix
+
+
 def read_visuals(tree):
     nodes = tree["nodes"]
     transforms = {}
@@ -14,7 +27,7 @@ def read_visuals(tree):
 
     def visit(index, parent):
         node = nodes[index]
-        matrix = np.array(node.get("matrix", np.eye(4).ravel())).reshape(4, 4).T
+        matrix = node_matrix(node)
         world = parent @ matrix
         if "mesh" not in node:
             if "joint_name" in node.get("extras", {}):
@@ -71,9 +84,25 @@ def rotation(axis, angle):
 def joint_frames(urdf, positions):
     root = ET.fromstring(urdf)
     joints = {}
+    mimics = {}
+    for joint in root.findall("joint"):
+        mimic = joint.find("mimic")
+        if mimic is not None:
+            mimics[joint.get("name")] = {
+                "joint": mimic.get("joint"),
+                "multiplier": float(mimic.get("multiplier", 1)),
+                "offset": float(mimic.get("offset", 0)),
+            }
+
+    def position(name):
+        if name not in mimics:
+            return positions.get(name, 0)
+        mimic = mimics[name]
+        return position(mimic["joint"]) * mimic["multiplier"] + mimic["offset"]
+
     for joint in root.findall("joint"):
         kind = joint.get("type")
-        if kind not in ("revolute", "continuous", "prismatic") or joint.find("mimic") is not None:
+        if kind not in ("revolute", "continuous", "prismatic"):
             continue
         name = joint.get("name")
         parent = joint.find("parent").get("link")
@@ -88,23 +117,23 @@ def joint_frames(urdf, positions):
             angles = np.fromstring(origin.get("rpy", "0 0 0"), sep=" ")
             for direction, angle in zip(np.eye(3), angles):
                 frame[:3, :3] = rotation(direction, angle) @ frame[:3, :3]
-        value = positions.get(name, 0)
+        value = position(name)
         if kind == "prismatic":
             frame[:3, 3] += value * (frame[:3, :3] @ axis)
         else:
             frame[:3, :3] = frame[:3, :3] @ rotation(axis, value)
         joints[name] = (parent, child, kind, value, frame, axis)
-    return joints
+    return joints, mimics
 
 
 def read_glb(path):
     data = path.read_bytes()
     assert data[:4] == b"glTF"
     tree = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
-    return tree
+    return tree, data[28 + int.from_bytes(data[12:16], "little"):]
 
 
-def check_file(tree, joints):
+def check_file(tree, joints, mimics):
     nodes = tree["nodes"]
     controls = {node["extras"]["joint_name"]: i for i, node in enumerate(nodes)
                 if "joint_name" in node.get("extras", {})}
@@ -118,13 +147,81 @@ def check_file(tree, joints):
         link = nodes[node["children"][0]]
         assert link["name"] == child
         assert node["extras"]["joint_type"] == kind
+        assert node["extras"].get("mimic") == mimics.get(name)
         np.testing.assert_allclose(node["extras"]["joint_position"], value, atol=1e-6)
-        matrix = np.array(node["matrix"]).reshape(4, 4).T
+        matrix = node_matrix(node)
         np.testing.assert_allclose(matrix[:3, 3], frame[:3, 3], atol=1e-6, err_msg=name)
         np.testing.assert_allclose(matrix[:3, 1], frame[:3, :3] @ axis, atol=1e-6, err_msg=name)
         child_matrix = np.array(link["matrix"]).reshape(4, 4).T
         np.testing.assert_allclose(matrix @ child_matrix, frame, atol=1e-6, err_msg=name)
     print(f"Verified {len(joints)} GLB joint frames against URDF")
+
+
+def check_mimic_motion(tree, binary, joints, mimics):
+    def samples(index):
+        accessor = tree["accessors"][index]
+        view = tree["bufferViews"][accessor["bufferView"]]
+        assert accessor["componentType"] == 5126
+        data = np.frombuffer(binary, dtype="<f4", count=view["byteLength"] // 4, offset=view["byteOffset"])
+        return data.reshape(accessor["count"], -1)
+
+    covered = set()
+    for clip in tree["animations"]:
+        tracks = {}
+        for channel in clip["channels"]:
+            target = channel["target"]
+            node = tree["nodes"][target["node"]]
+            name = node["extras"]["joint_name"]
+            sampler = clip["samplers"][channel["sampler"]]
+            times = samples(sampler["input"]).ravel()
+            np.testing.assert_allclose(times[[0, -1]], [0, 2])
+            assert sampler["interpolation"] == "LINEAR"
+            values = samples(sampler["output"])
+            path = target["path"]
+            np.testing.assert_allclose(values[[0, -1]], [node[path], node[path]], atol=1e-6)
+            tracks[name] = (times, values)
+
+        def verify(motion):
+            for name, mimic in mimics.items():
+                if name in motion:
+                    source = mimic["joint"]
+                    np.testing.assert_allclose(motion[name], motion[source] * mimic["multiplier"], atol=1e-6)
+                    covered.add(name)
+            assert any(np.max(np.abs(delta)) > 1e-6 for delta in motion.values())
+
+        def displacement(name, matrices):
+            initial = matrices[0]
+            if joints[name][2] == "prismatic":
+                return (matrices[:, :3, 3] - initial[:3, 3]) @ initial[:3, 1]
+            relative = initial[:3, :3].T @ matrices[:, :3, :3]
+            return np.unwrap(np.arctan2(relative[:, 0, 2], relative[:, 0, 0]))
+
+        motion = {}
+        for name, (times, values) in tracks.items():
+            np.testing.assert_array_equal(times, next(iter(tracks.values()))[0])
+            path = "translation" if joints[name][2] == "prismatic" else "rotation"
+            node = next(n for n in tree["nodes"] if n.get("extras", {}).get("joint_name") == name)
+            motion[name] = displacement(name, np.array([node_matrix({**node, path: v}) for v in values]))
+        verify(motion)
+        if "bpy" in sys.modules:
+            import bpy
+
+            scene = bpy.context.scene
+            controls = {obj["joint_name"]: obj for obj in scene.objects if "joint_name" in obj}
+            poses = {name: [] for name in tracks}
+            for frame in range(0, 2 * scene.render.fps + 1, scene.render.fps // 2):
+                scene.frame_set(frame)
+                for name in tracks:
+                    poses[name].append(np.array(controls[name].matrix_local))
+            # Blender converts glTF Y to local Z.
+            basis = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+            measured = {name: displacement(name, basis.T @ np.array(pose) @ basis)
+                        for name, pose in poses.items()}
+            verify(measured)
+            for name in tracks:
+                np.testing.assert_allclose(measured[name][::2], motion[name][[0, len(times) // 2, -1]], atol=1e-6)
+            print("Blender playback:", {name: delta.round(6).tolist() for name, delta in measured.items()})
+    assert covered == set(mimics)
 
 
 def check_motion(joints, follow):
@@ -191,15 +288,18 @@ def check_appearance(tree, expected):
 if __name__ == "__main__":
     path = Path(sys.argv[-2])
     expected = json.loads(Path(sys.argv[-1]).read_text())
-    joints = joint_frames(expected["urdf"], expected["positions"])
-    tree = read_glb(path)
-    check_file(tree, joints)
+    joints, mimics = joint_frames(expected["urdf"], expected["positions"])
+    tree, binary = read_glb(path)
+    check_file(tree, joints, mimics)
     if "bpy" in sys.modules:
         import bpy
 
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.gltf(filepath=str(path.resolve()))
         bpy.context.view_layer.update()
-        check_motion(joints, expected.get("follow"))
+        if not mimics:
+            check_motion(joints, expected.get("follow"))
+    if mimics:
+        check_mimic_motion(tree, binary, joints, mimics)
     if "appearance" in expected:
         check_appearance(tree, expected)

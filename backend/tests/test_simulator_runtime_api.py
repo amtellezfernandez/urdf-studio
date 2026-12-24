@@ -116,8 +116,6 @@ def test_glb_export_rejects_unsafe_or_missing_assets(filename, content) -> None:
 
 
 def test_glb_export_preserves_branched_joint_frames(tmp_path: Path) -> None:
-    import trimesh
-
     urdf = """<robot name="fork">
       <link name="root"/>
       <link name="mount"/>
@@ -139,18 +137,80 @@ def test_glb_export_preserves_branched_joint_frames(tmp_path: Path) -> None:
       </joint>
     </robot>"""
     positions = {"hinge": 0.4, "extension": 0.2, "wrist": -0.3}
+    _check_glb_export(tmp_path, urdf, positions, follow=["hinge", "wrist"])
+
+
+def test_glb_export_preserves_gripper_mimic(tmp_path: Path) -> None:
+    urdf = """<robot name="gripper">
+      <link name="palm"/>
+      <link name="left"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <link name="right"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <joint name="right_slide" type="prismatic">
+        <parent link="palm"/><child link="right"/><origin xyz="0.05 0 0"/>
+        <axis xyz="1 0 0"/><limit lower="-0.04" upper="0" effort="1" velocity="1"/>
+        <mimic joint="left_slide" multiplier="-1" offset="0.005"/>
+      </joint>
+      <joint name="left_slide" type="prismatic">
+        <parent link="palm"/><child link="left"/><origin xyz="-0.045 0 0"/>
+        <axis xyz="1 0 0"/><limit lower="0.005" upper="0.045" effort="1" velocity="1"/>
+      </joint>
+    </robot>"""
+    _check_glb_export(tmp_path, urdf, {"left_slide": 0.015, "right_slide": 0})
+
+
+def test_glb_export_preserves_chained_mimic(tmp_path: Path) -> None:
+    urdf = """<robot name="coupled">
+      <link name="palm"/>
+      <link name="finger"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <link name="knuckle"/>
+      <link name="tip"/>
+      <joint name="tip_hinge" type="continuous">
+        <parent link="knuckle"/><child link="tip"/><mimic joint="knuckle_hinge" multiplier="0.5" offset="0.1"/>
+      </joint>
+      <joint name="knuckle_hinge" type="continuous">
+        <parent link="palm"/><child link="knuckle"/><mimic joint="drive" multiplier="-2" offset="0.3"/>
+      </joint>
+      <joint name="drive" type="revolute">
+        <parent link="palm"/><child link="finger"/><axis xyz="0 0 1"/>
+        <limit lower="-1" upper="1" velocity="1" effort="1"/>
+      </joint>
+    </robot>"""
+    _check_glb_export(tmp_path, urdf, {"drive": 0.2})
+
+
+@pytest.mark.parametrize("source", ["missing", "follower"])
+def test_glb_export_rejects_invalid_mimic(source: str) -> None:
+    urdf = f"""<robot name="invalid">
+      <link name="base"/>
+      <link name="finger"><visual><geometry><mesh filename="box.stl"/></geometry></visual></link>
+      <joint name="follower" type="continuous">
+        <parent link="base"/><child link="finger"/><mimic joint="{source}"/>
+      </joint>
+    </robot>"""
+    response = _export_glb(urdf, {})
+    assert response.status_code == 422
+    assert "mimic" in response.json()["detail"]
+
+
+def _export_glb(urdf, positions):
+    import trimesh
+
     with _patch_security_settings():
-        response = asyncio.run(_request_json(
+        return asyncio.run(_request_json(
             "POST", "/simulators/blender/export-glb",
             headers=_operator_headers(),
             data={"source_urdf": urdf, "joint_values": json.dumps(positions)},
             files={"files": ("box.stl", trimesh.creation.box().export(file_type="stl"))},
         ))
+
+
+def _check_glb_export(tmp_path, urdf, positions, follow=None):
+    response = _export_glb(urdf, positions)
     assert response.status_code == 200, response.text
-    glb = tmp_path / "fork.glb"
+    glb = tmp_path / "robot.glb"
     glb.write_bytes(response.content)
     expected = tmp_path / "expected.json"
-    expected.write_text(json.dumps({"urdf": urdf, "positions": positions, "follow": ["hinge", "wrist"]}))
+    expected.write_text(json.dumps({"urdf": urdf, "positions": positions, "follow": follow}))
     checker = Path(__file__).resolve().parents[2] / "tools/usd-viewer/check-robot-glb.py"
     command = [sys.executable]
     if blender := os.getenv("BLENDER_PATH"):

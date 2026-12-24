@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 
 from backend.models.json_payload import JsonObject
 from backend.services.ilu_urdf import convert_urdf_to_usd
+from backend.services.robot_glb import add_joint_controls
 from backend.services.simulator_adapters.blender_change_sets import (
     BLENDER_CHANGE_SET_SCHEMA,
     build_blender_change_set_source,
@@ -213,50 +214,6 @@ def _preserve_visual_materials(robot: yourdfpy.URDF, tree: dict) -> None:
         tree.pop("materials")
 
 
-def _insert_joint_controls(robot: yourdfpy.URDF, tree: dict) -> None:
-    """Keep the posed link frame while exposing each independent joint along local glTF Y."""
-    import numpy as np
-
-    nodes = tree["nodes"]
-    indices = {node["name"]: i for i, node in enumerate(nodes)}
-    positions = dict(zip(robot.actuated_joint_names, robot.actuated_dof_indices))
-    for joint in robot.robot.joints:
-        if joint.type not in ("revolute", "continuous", "prismatic") or joint.mimic is not None:
-            continue
-        parent = nodes[indices[joint.parent]]
-        child_index = indices[joint.child]
-        child = nodes[child_index]
-        # glTF's local Y becomes Blender's local Z. The inverse on the child
-        # keeps the link frame and visuals unchanged at the exported pose.
-        axis = np.asarray(joint.axis, dtype=float)
-        length = np.linalg.norm(axis)
-        if not np.isfinite(length) or length == 0:
-            continue
-        axis /= length
-        basis = np.eye(4)
-        basis[:3, :3] = Rotation.align_vectors([axis], [[0, 1, 0]])[0].as_matrix()
-        local = robot.scene.graph.get(joint.child, joint.parent)[0]
-        control = {
-            "name": joint.name if joint.name not in indices else f"joint:{joint.name}",
-            "matrix": (local @ basis).T.ravel().tolist(),
-            "children": [child_index],
-            "extras": {
-                "joint_type": joint.type,
-                "joint_name": joint.name,
-                "joint_position": float(robot.cfg[positions[joint.name][0]]),
-                "joint_axis": axis.tolist(),
-            },
-        }
-        if joint.limit and joint.type != "continuous":
-            for key in ("lower", "upper"):
-                value = getattr(joint.limit, key)
-                if value is not None and is_finite_number(value):
-                    control["extras"][key] = float(value)
-        child["matrix"] = basis.ravel().tolist()
-        parent["children"][parent["children"].index(child_index)] = len(nodes)
-        nodes.append(control)
-
-
 def _write_robot_glb_reference(
     robot_urdf_path: Path,
     robot_glb_path: Path,
@@ -279,10 +236,14 @@ def _write_robot_glb_reference(
 
     def finish_export(tree):
         _preserve_visual_materials(robot, tree)
-        if editable_joints:
-            _insert_joint_controls(robot, tree)
 
-    exported = scene.export(file_type="glb", tree_postprocessor=finish_export)
+    def add_controls(buffers, tree):
+        add_joint_controls(robot, buffers, tree)
+
+    exported = scene.export(
+        file_type="glb", tree_postprocessor=finish_export,
+        buffer_postprocessor=add_controls if editable_joints else None,
+    )
     if isinstance(exported, bytes | bytearray):
         glb_bytes = bytes(exported)
     else:
@@ -300,7 +261,7 @@ def _apply_robot_joint_positions(robot: yourdfpy.URDF, joint_positions: Mapping[
     configuration = {
         joint_name: float(position)
         for joint_name, position in joint_positions.items()
-        if joint_name in robot.joint_map and is_finite_number(position)
+        if joint_name in robot.joint_map and robot.joint_map[joint_name].mimic is None and is_finite_number(position)
     }
     if not configuration:
         return 0
