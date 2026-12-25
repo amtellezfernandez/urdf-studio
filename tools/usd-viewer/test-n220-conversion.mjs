@@ -253,8 +253,8 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
       "--python", args[0], "--", "--blend", blend, expectedPath,
     ], { stdio: "inherit" });
     execFileSync(process.env.BLENDER_PATH, [
-      "--background", "--factory-startup", "--enable-autoexec", blend, "--python-exit-code", "1",
-      "--python", args[0],
+      "--background", "--factory-startup", "--disable-autoexec", blend, "--python-exit-code", "1",
+      "--python", "backend/services/blender_angle_limits.py", "--python", args[0],
       "--", "--live-limits", "--blend", blend, expectedPath,
     ], { stdio: "inherit" });
   } else {

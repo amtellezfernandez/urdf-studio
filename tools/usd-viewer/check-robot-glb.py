@@ -294,18 +294,28 @@ def check_limits(urdf, joints):
         if joint.get("type") != "revolute":
             continue
         name = joint.get("name")
-        parent, child, _, value, _, _ = joints[name]
+        _, child, _, value, _, _ = joints[name]
         control = objects[name]
         limit = joint.find("limit")
         assert control.lock_rotation[:] == (True, True, False)
         assert control.rotation_euler.z == 0
+        ui = control.id_properties_ui("Angle").as_dict()
+        assert ui["subtype"] == "ANGLE"
+        np.testing.assert_allclose(control["Angle"], value, atol=1e-6)
         initial = objects[child].matrix_world.copy()
         pivot = control.matrix_world.copy()
         for key, direction in (("lower", -1), ("upper", 1)):
             bound = float(limit.get(key))
             assert control[key] == bound
+            assert ui["min" if key == "lower" else "max"] == bound
             travel = bound - value
             target = pivot @ Matrix.Rotation(travel, 4, "Z") @ pivot.inverted() @ initial
+            control["Angle"] = bound
+            control.update_tag()
+            bpy.context.view_layer.update()
+            np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} Angle")
+            control["Angle"] = value
+            control.update_tag()
             control.rotation_euler.z = travel + direction * 0.25
             bpy.context.view_layer.update()
             if "--live-limits" in sys.argv:
@@ -411,9 +421,14 @@ if __name__ == "__main__":
             import bpy
 
             assert not bpy.app.autoexec_fail, bpy.app.autoexec_fail_message
-            assert bpy.data.texts["blender_angle_limits.py"].use_module
             assert sum(fn.__name__ == "clamp_angle_fields" for fn in bpy.app.handlers.depsgraph_update_post) == 1
-            print("Checking embedded rotation limits in a fresh Blender session")
+            print("Checking Studio-launched Rotation Z limits")
+        else:
+            import bpy
+
+            assert not bpy.app.autoexec_fail
+            assert not any(block.use_module for block in bpy.data.texts)
+            print("Checking native Angle fields with scripts disabled")
         check_appearance(None, expected)
         check_limits(expected["urdf"], joints)
         check_motion(joints, expected.get("follow"), use_rotate_tool=True)

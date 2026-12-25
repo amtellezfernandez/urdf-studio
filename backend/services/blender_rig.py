@@ -7,26 +7,37 @@ import bpy
 from mathutils import Matrix
 
 
-def drive_z(obj, channel, source, source_channel, expression):
-    driver = obj.driver_add(channel, 2).driver
+def driver_input(driver, name, source, path):
     variable = driver.variables.new()
-    variable.name = "travel"
+    variable.name = name
     variable.type = "SINGLE_PROP"
     target = variable.targets[0]
     target.id = source
-    target.data_path = f"{source_channel}[2]"
+    target.data_path = path
+
+
+def drive_z(obj, channel, source, source_channel, expression):
+    driver = obj.driver_add(channel, 2).driver
+    driver_input(driver, "travel", source, f"{source_channel}[2]")
     driver.expression = expression
+    return driver
 
 
 def limit_rotation(control):
     control["urdf_studio_bounded_rotation"] = True
-    # Travel is relative to the exported pose, while URDF limits are absolute.
     position = control["joint_position"]
-    lower = control.get("lower", -math.inf) - position
-    upper = control.get("upper", math.inf) - position
+    lower = control.get("lower", -math.inf)
+    upper = control.get("upper", math.inf)
+    # Blender enforces custom property bounds in its numeric editor, even
+    # with scripts disabled. Rotation Z remains a relative offset.
+    control["Angle"] = position
+    control.id_properties_ui("Angle").update(
+        subtype="ANGLE", min=lower, max=upper, default=position, precision=5,
+        description="URDF joint angle. Reset Rotation Z to zero for absolute entry.",
+    )
     # Blender's Limit Rotation wraps at pi. Use the unwrapped Euler input
     # and correct only excess travel on the child to avoid a dependency cycle.
-    expression = "travel"
+    expression = "angle+travel"
     if math.isfinite(lower):
         expression = f"max({expression},{lower!r})"
     if math.isfinite(upper):
@@ -38,7 +49,8 @@ def limit_rotation(control):
     stop.hide_select = True
     stop.empty_display_size = 0.001
     link.parent = stop
-    drive_z(stop, "rotation_euler", control, "rotation_euler", f"{expression}-travel")
+    driver = drive_z(stop, "rotation_euler", control, "rotation_euler", f"{expression}-({position!r})-travel")
+    driver_input(driver, "angle", control, '["Angle"]')
 
 
 def install_joint_controls(objects):
@@ -102,9 +114,5 @@ if __name__ == "__main__":
         source, destination = map(Path, sys.argv[sys.argv.index("--build-rig") + 1:])
         bpy.ops.wm.read_factory_settings(use_empty=True)
         import_robot(source)
-        if any(obj.get("urdf_studio_bounded_rotation") for obj in bpy.context.scene.objects):
-            # Embed only the fixed Studio handler, never code from the robot.
-            script = Path(__file__).with_name("blender_angle_limits.py")
-            bpy.data.texts.load(str(script), internal=True).use_module = True
         bpy.ops.file.pack_all()
         bpy.ops.wm.save_as_mainfile(filepath=str(destination), check_existing=False)
