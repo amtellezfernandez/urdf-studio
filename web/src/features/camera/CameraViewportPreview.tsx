@@ -15,7 +15,7 @@ import { applyJointValues } from "@/shared/lib/urdf-joints";
 import { readUnknownErrorMessage } from "@/shared/lib/errorMessages";
 import { applyRobotBasePose } from "@/shared/lib/urdfRobotBasePose";
 import { applyIntrinsicsToPerspectiveCamera, normalizeCameraIntrinsics } from "@/shared/lib/cameraIntrinsics";
-import { ViewerFloorPlane, ViewerWorldGrid } from "@/features/viewer/ViewerSceneChrome";
+import { ViewerSceneChrome } from "@/features/viewer/ViewerSceneChrome";
 import type { GPUMode } from "@/shared/hooks/use-gpu-mode";
 import type { PackageRootMap } from "@/shared/lib/urdfBrowser";
 import type { MeshFiles, RobotBasePose } from "@/shared/types/feature";
@@ -531,8 +531,7 @@ export const CameraViewportPreview = ({
             <ambientLight intensity={0.7} />
             <directionalLight position={[5, 5, 5]} intensity={0.8} />
             <directionalLight position={[-5, 5, -5]} intensity={0.4} />
-            <ViewerWorldGrid gpuMode={gpuMode} />
-            <ViewerFloorPlane gpuMode={gpuMode} />
+            <ViewerSceneChrome gpuMode={gpuMode} showAxes={false} />
             <group ref={groupRef} />
             <PreviewObjects objects={objects} gpuMode={gpuMode} />
             <RobotKinematicSync robot={robot} />

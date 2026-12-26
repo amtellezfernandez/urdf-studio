@@ -1,3 +1,5 @@
+import { useGPUMode } from "@/shared/hooks/use-gpu-mode";
+import { studioViewportSettings } from "@/features/viewer/ViewerSceneChrome";
 import { useEffect, useRef, useState } from "react";
 import {
   useNativeRobotStructureStore,
@@ -25,7 +27,9 @@ const pathForFile = (file: File): string =>
 
 export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) => {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const { gpuMode } = useGPUMode();
   const [ready, setReady] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [axisNotice, setAxisNotice] = useState<string | null>(null);
   const setStructure = useNativeRobotStructureStore((state) => state.setStructure);
@@ -39,7 +43,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   }, [setStructure, source]);
 
   useEffect(() => {
-    setReady(false);
+    setLoaded(false);
     setError(null);
     setAxisNotice(null);
   }, [source]);
@@ -59,12 +63,23 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         setStructure(event.data.structure as NativeRobotStructure);
         if (source.jointValues) setJointValues(source.jointValues);
       }
-      if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") onLoaded?.();
+      if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") {
+        setLoaded(true);
+        onLoaded?.();
+      }
       if (event.data?.type === "ERROR") setError(String(event.data.error));
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
   }, [onLoaded, setJointValues, setStructure, source.jointValues]);
+
+  useEffect(() => {
+    if (!ready || !frameRef.current?.contentWindow) return;
+    frameRef.current.contentWindow.postMessage({
+      type: "STUDIO_VIEWPORT",
+      ...studioViewportSettings(gpuMode),
+    }, window.location.origin);
+  }, [ready, gpuMode]);
 
   useEffect(() => {
     if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
@@ -127,10 +142,10 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         ref={frameRef}
         title={`${source.format} preview for ${source.label}`}
         src={frameSrc}
-        className="h-full w-full border-0"
+        className="h-full w-full border-0 bg-background"
         allow="fullscreen"
       />
-      {!ready ? (
+      {!loaded && !error ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 border-b border-border/40 bg-background/85 px-3 py-2 text-xs text-muted-foreground backdrop-blur-sm">
           Loading {source.format} scene…
         </div>

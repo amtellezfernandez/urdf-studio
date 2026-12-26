@@ -37,14 +37,20 @@ Use `npm run start` for demos, verification, and normal work.
 
 ## What Should Happen
 
-After `npm run start`, the terminal prints a `Ready:` block like:
+Run `npm start` and click **Open in local browser**. Terminals without hyperlink support show the address. Use `npm start -- --debug` for service logs and network details.
 
-```text
-Ready:
-Open URDF Studio: http://127.0.0.1:5173
-Access: only this laptop.
-Sharing: localhost links work only on this computer.
-```
+### Command-line options
+
+Use `npm start -- --help` or `npm run setup -- --help` for the current options. The first `--` passes the remaining flags to Studio. With the CLI, use `urdf-studio start --help` or `urdf-studio setup --help`.
+
+| Command | Options |
+| --- | --- |
+| Start locally | `--debug`, `--web-port`, `--api-port`, `--ikd-port` |
+| Share a session | `--team`, `--team-host`, `--allow-remote`, `--ack-remote-exposure` |
+| Override addresses | `--web-host`, `--api-host`, `--web-bind-host`, `--api-bind-host`, `--ikd-host` |
+| Bypass version gate | `--allow-outdated` |
+| Setup runtimes | `--with-simulators`, `--with-simulator-containers`, `--with-genesis`, `--with-mjx`, `--with-mjlab`, `--twin` |
+| Setup access and tools | `--auth` (alias `--tokens`), `--install-global-ilu` |
 
 Fast smoke test:
 

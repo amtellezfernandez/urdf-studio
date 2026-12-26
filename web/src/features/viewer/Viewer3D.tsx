@@ -34,8 +34,8 @@ import {
   type AssemblyPlacementRobot,
 } from "@/features/viewer/assemblyPlacementContact";
 import { ASSEMBLY_PLACEMENT_CONTACT_PARAMS } from "@/features/viewer/assemblyPlacementContactParams";
-import { CustomAxesHelper } from "@/features/viewer/CustomAxesHelper";
-import { ViewerFloorPlane, ViewerWorldGrid } from "@/features/viewer/ViewerSceneChrome";
+import { STUDIO_ORBIT_SETTINGS } from "@/features/viewer/viewerSceneChromeParams";
+import { ViewerSceneChrome } from "@/features/viewer/ViewerSceneChrome";
 import { ViewerCanvasErrorBoundary } from "@/features/viewer/ViewerCanvasErrorBoundary";
 import {
   buildVisibleViewerCameraConfigs,
@@ -89,7 +89,7 @@ import {
 } from "@/features/viewer/useIkSolver";
 import { IK_APPLY_INPUT_SOURCE } from "@/features/viewer/ikSolverUtils";
 import { useUrdfAnimation } from "@/features/viewer/useUrdfAnimation";
-import { useOrbitControlsBindings } from "@/features/viewer/useOrbitControlsBindings";
+import { StudioOrbitBindings } from "@/features/viewer/useOrbitControlsBindings";
 import { usePlaybackHandlers } from "@/features/viewer/usePlaybackHandlers";
 import { useViewerCameraControls } from "@/features/viewer/useViewerCameraControls";
 import { usePlaybackNotifications } from "@/features/viewer/usePlaybackNotifications";
@@ -1356,6 +1356,7 @@ const URDFModel = ({
   ]);
 
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     e.stopPropagation();
     if (isAssemblyWorkspace) {
       const robotId = resolveObjectAssemblyModelId(e.object as THREE.Object3D);
@@ -2559,7 +2560,6 @@ export const Viewer3D = ({
     };
   }, [clearLiveRobotBasePose]);
 
-  useOrbitControlsBindings({ controlsRef, robot });
   
   useRobotCameraCentering({
     robot,
@@ -3752,11 +3752,7 @@ export const Viewer3D = ({
 
           {viewerUi.showSceneChrome && (
             <>
-              {/* Infinite grid - Blender-style grey infinite grid */}
-              <ViewerWorldGrid gpuMode={effectiveGpuMode} />
-              
-              {/* Floor plane */}
-              <ViewerFloorPlane gpuMode={effectiveGpuMode} />
+              <ViewerSceneChrome gpuMode={effectiveGpuMode} />
               {viewerUi.showStudioSceneChrome && showWorldLayoutOverlays && (
                 <>
                   <RoverApproachRoutePreview
@@ -3946,7 +3942,6 @@ export const Viewer3D = ({
           )}
 
           {/* Custom axes helper - solid lines for positive, dots for negative */}
-          {viewerUi.showSceneChrome && <CustomAxesHelper size={10} />}
           
           {/* Blender-style 3D axis gizmo */}
           {viewerUi.showStudioSceneChrome && <AxisGizmo3D onViewChange={setView} />}
@@ -3961,18 +3956,12 @@ export const Viewer3D = ({
           )}
           {pointCloudGpuOverlayVisible && null}
           
+          <StudioOrbitBindings />
           <OrbitControls
             ref={controlsRef}
             makeDefault
             enabled={!isDraggingJoint && !isIkHandleDragging && !isObjectEditDragging}
-            enablePan={true}
-            enableRotate={true}
-            enableZoom={true}
-            screenSpacePanning={true}
-            enableDamping={false}
-            panSpeed={1.0}
-            rotateSpeed={1.0}
-            zoomSpeed={1.0}
+            {...STUDIO_ORBIT_SETTINGS}
           />
         </Canvas>
         </ViewerCanvasErrorBoundary>

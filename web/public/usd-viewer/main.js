@@ -1,3 +1,4 @@
+import { configureStudioViewport } from "../studioViewport.js";
 import {
   Vector3,
   Matrix4,
@@ -6,10 +7,6 @@ import {
   PerspectiveCamera,
   Scene,
   Group,
-  GridHelper,
-  BufferGeometry,
-  Line,
-  LineBasicMaterial,
   Color,
   WebGLRenderer,
   SRGBColorSpace,
@@ -414,30 +411,7 @@ export function init(options = { container: null, hdrPath: null }) {
         camera.position.set(1, 1, 0.5);
 
         const scene = (window.scene = new Scene());
-        scene.background = new Color(0x111111);
-
-        const grid = new GridHelper(240, 240, 0x4c4c4c, 0x292929);
-        grid.rotation.x = Math.PI / 2;
-        grid.name = "URDF Studio Grid";
-        scene.add(grid);
-        // Three's AxesHelper uses default colors and Y-up conventions. Keep
-        // the visual contract identical to the URDF viewer instead.
-        const axes = new Group();
-        const axisLength = 1.5;
-        const axisDefinitions = [
-          [[1, 0, 0], 0xbe2c41], // X / red
-          [[0, 1, 0], 0x6da424], // Y / green
-          [[0, 0, 1], 0x3464ad], // Z / blue
-        ];
-        for (const [[x, y, z], color] of axisDefinitions) {
-          const geometry = new BufferGeometry().setFromPoints([
-            new Vector3(0, 0, 0),
-            new Vector3(x * axisLength, y * axisLength, z * axisLength),
-          ]);
-          axes.add(new Line(geometry, new LineBasicMaterial({ color })));
-        }
-        axes.name = "URDF Studio Axes";
-        scene.add(axes);
+        scene.background = new Color(0x141414);
 
         const usdRoot = (window.usdRoot = new Group());
         usdRoot.name = "USD Root";
@@ -487,9 +461,6 @@ export function init(options = { container: null, hdrPath: null }) {
           camera,
           renderer.domElement
         ));
-        controls.enableDamping = true;
-        controls.dampingFactor = 0.2;
-        controls.screenSpacePanning = false;
         controls.target.set(0, 0, 0);
         controls.update();
 
@@ -1192,6 +1163,9 @@ window.addEventListener("message", async (evt) => {
   if (!data || typeof data !== "object") return;
   try {
     switch (data.type) {
+      case "STUDIO_VIEWPORT":
+        configureStudioViewport(window.scene, window._controls, data);
+        break;
       case "USD_SELECT_PRIM":
         applyUsdSelection(data.path || null);
         break;

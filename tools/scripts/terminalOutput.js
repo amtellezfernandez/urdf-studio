@@ -15,6 +15,13 @@ export const TERMINAL_COLORS = Object.freeze({
   underline: '\x1b[4m',
 });
 
+export function localBrowserLink(url, tty = process.stdout.isTTY, env = process.env) {
+  const supportsLinks = Number(env.VTE_VERSION) >= 5000 || env.WT_SESSION ||
+    env.TERM_PROGRAM === 'iTerm.app' || env.TERM_PROGRAM === 'vscode';
+  if (!tty || !supportsLinks || env.TERM === 'dumb' || env.NO_COLOR) return url;
+  return `\x1b]8;;${url}\x1b\\${TERMINAL_COLORS.underline}Open in local browser\x1b]8;;\x1b\\`;
+}
+
 export function createTerminalLogger({
   colors = TERMINAL_COLORS,
   writeLine = console.log,

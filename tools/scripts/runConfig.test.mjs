@@ -48,6 +48,7 @@ test('parseRunArgs reads boolean and value flags', () => {
     ackRemoteExposure: false,
     allowRemote: true,
     allowOutdated: false,
+    debug: false,
     help: false,
     overrides: {
       web: { port: 3001 },
@@ -58,6 +59,11 @@ test('parseRunArgs reads boolean and value flags', () => {
     teamMode: false,
     unknownArgs: [],
   });
+});
+
+test('parseRunArgs enables diagnostics only with --debug', () => {
+  assert.equal(parseRunArgs([]).debug, false);
+  assert.equal(parseRunArgs(['--debug']).debug, true);
 });
 
 test('parseRunArgs reads team mode and host override', () => {
@@ -438,7 +444,8 @@ test('recoverLoopbackPorts shifts loopback ports when defaults are occupied', as
   assert.notEqual(result.runtimeConfig.api.port, apiPort);
   assert.equal(result.runtimeConfig.web.port, webPort + 1);
   assert.equal(result.runtimeConfig.api.port, apiPort + 1);
-  assert.equal(result.notices.length, 2);
+  assert.equal(result.notices.length, 1);
+  assert.match(result.diagnostics[0], /Backend API port 8000/);
 });
 
 test('recoverLoopbackPorts shifts gated frontend network port when default is occupied', async () => {

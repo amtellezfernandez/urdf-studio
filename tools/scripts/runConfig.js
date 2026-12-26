@@ -43,7 +43,7 @@ function requireOptionValue(flag, inlineValue, argv, index) {
     return { value: inlineValue, nextIndex: index };
   }
   const nextValue = argv[index + 1];
-  if (typeof nextValue !== 'string' || nextValue.length === 0) {
+  if (typeof nextValue !== 'string' || !nextValue || nextValue.startsWith('-')) {
     throw new Error(`${flag} requires a value`);
   }
   return { value: nextValue, nextIndex: index + 1 };
@@ -51,7 +51,7 @@ function requireOptionValue(flag, inlineValue, argv, index) {
 
 function parsePortValue(flag, rawValue) {
   const parsed = Number(rawValue);
-  if (!Number.isInteger(parsed)) {
+  if (!/^\d+$/.test(rawValue) || !Number.isInteger(parsed)) {
     throw new Error(`${flag} must be an integer port`);
   }
   if (parsed < RUN_PORT_LIMITS.min || parsed > RUN_PORT_LIMITS.max) {
@@ -93,6 +93,7 @@ export function parseRunArgs(argv = process.argv.slice(2)) {
     ackRemoteExposure: false,
     allowRemote: false,
     allowOutdated: false,
+    debug: false,
     help: false,
     overrides: {},
     teamHost: null,
@@ -104,6 +105,14 @@ export function parseRunArgs(argv = process.argv.slice(2)) {
     const token = argv[index];
     const { flag, inlineValue } = normalizeOptionToken(token);
 
+    if (inlineValue !== null && Object.values(RUN_OPTION_FLAGS).includes(flag) &&
+        !RUN_VALUE_FLAGS[flag] && flag !== RUN_OPTION_FLAGS.teamHost) {
+      throw new Error(`${flag} does not accept a value`);
+    }
+    if (flag === RUN_OPTION_FLAGS.debug) {
+      parsedRunArgs.debug = true;
+      continue;
+    }
     if (flag === RUN_OPTION_FLAGS.help || flag === RUN_OPTION_FLAGS.helpShort) {
       parsedRunArgs.help = true;
       continue;
@@ -515,6 +524,7 @@ export async function recoverLoopbackPorts(
     ikd: { ...runtimeConfig.ikd },
   };
   const notices = [];
+  const diagnostics = [];
 
   if (isPortRecoveryEligible(nextConfig.web.bindHost, webPortPinned, { allowRemoteBind: true })) {
     const resolvedPort = await findNextAvailablePort(nextConfig.web.bindHost, nextConfig.web.port, {
@@ -533,7 +543,7 @@ export async function recoverLoopbackPorts(
       portAvailabilityChecker,
     });
     if (resolvedPort !== null && resolvedPort !== nextConfig.api.port) {
-      notices.push(
+      diagnostics.push(
         `Backend API port ${nextConfig.api.port} was busy on ${formatHostForUrl(nextConfig.api.bindHost)}; using ${resolvedPort} instead.`
       );
       nextConfig.api.port = resolvedPort;
@@ -557,6 +567,7 @@ export async function recoverLoopbackPorts(
 
   return {
     notices,
+    diagnostics,
     runtimeConfig: nextConfig,
   };
 }

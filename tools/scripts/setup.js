@@ -57,6 +57,10 @@ import {
   setupHuggingFace as setupHuggingFaceWithOptions,
 } from './setupAuthConfig.js';
 import { runSetupSequence as runSetupSequenceWithSteps } from './setupSequence.js';
+import {
+  GENESIS_INSTALL_FLAG, GLOBAL_ILU_INSTALL_FLAG, LOCAL_SIMULATORS_INSTALL_FLAG,
+  MJLAB_INSTALL_FLAG, NATIVE_SIM_INSTALL_FLAG, SIMULATOR_CONTAINER_INSTALL_FLAG,
+} from './setupParams.js';
 import { createTerminalLogger } from './terminalOutput.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -307,6 +311,26 @@ async function runSetupSequence(overrides = {}) {
 
 async function main() {
   try {
+    const options = [
+      [LOCAL_SIMULATORS_INSTALL_FLAG, 'Install Blender, Genesis and PyBullet'],
+      [SIMULATOR_CONTAINER_INSTALL_FLAG, 'Build simulator containers'],
+      [GENESIS_INSTALL_FLAG, 'Install Genesis'],
+      [NATIVE_SIM_INSTALL_FLAG, 'Install MJX'],
+      [MJLAB_INSTALL_FLAG, 'Install MJLab'],
+      ['--twin', 'Install VGGT dependencies'],
+      ['--auth', 'Configure GitHub and Hugging Face access (alias: --tokens)'],
+      [GLOBAL_ILU_INSTALL_FLAG, 'Install the ilu CLI globally'],
+    ];
+    const args = process.argv.slice(2);
+    if (args.includes('--help') || args.includes('-h')) {
+      console.log('Usage: npm run setup -- [options]   or   urdf-studio setup [options]');
+      console.log('Without options, install Studio and its portable backend dependencies.');
+      for (const [flag, description] of options) console.log(`  ${flag.padEnd(30)}${description}`);
+      console.log('  -h, --help                    Show this help');
+      return;
+    }
+    const unknown = args.filter(arg => arg !== '--tokens' && !options.some(([flag]) => flag === arg));
+    if (unknown.length) throw new Error(`Unknown setup option(s): ${unknown.join(', ')}. Use --help for options.`);
     const setupProfiles = applySetupProfileFlags();
     logArrow('URDF Studio setup');
     logInfo('Default install: node_modules, .venv, and portable backend Python packages only.');

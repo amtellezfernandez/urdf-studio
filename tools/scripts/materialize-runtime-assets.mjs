@@ -70,7 +70,7 @@ export async function materializeRuntimes(repo, {
       throw new Error(`Unexpected files in generated runtime directory: ${directory}`);
     }
   }
-  console.log("Viewer runtime release verified");
+  if (!process.argv.includes("--quiet")) console.log("Viewer runtime release verified");
 }
 
 // The checked-in inputs are editable, licensed source snapshots. Copy them

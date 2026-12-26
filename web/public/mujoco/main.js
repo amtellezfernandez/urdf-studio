@@ -1,4 +1,5 @@
 
+import { configureStudioViewport } from "../studioViewport.js";
 import * as THREE from "three";
 
 import {
@@ -57,17 +58,13 @@ export class Mujoco {
     this.camera.position.set(2.0, 1.7, 1.7);
     this.scene.add(this.camera);
 
-    // Theme defaults; can be overridden by parent messages
-    this.theme = {
-      sceneBg: "#fef4da",
-      floor: "#fcf4dc",
-      ambient: "#fcf4dc",
-      hemi: "#fcf4dc",
-    };
-    this.scene.background = new THREE.Color(this.theme.sceneBg);
-
-    // Centralized fill lights based on default theme
-    this._createFillLights();
+    this.scene.background = new THREE.Color(0x141414);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    for (const [x, y, z, intensity] of [[5, 5, -5, 1], [-5, -5, -3, 0.4]]) {
+      const light = new THREE.DirectionalLight(0xffffff, intensity);
+      light.position.set(x, y, z);
+      this.scene.add(light);
+    }
 
     // TODO: Might need high-performence powerPreference
     this.renderer = new THREE.WebGLRenderer({
@@ -89,11 +86,6 @@ export class Mujoco {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 0.7, 0);
-    this.controls.panSpeed = 2;
-    this.controls.zoomSpeed = 1;
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.1;
-    this.controls.screenSpacePanning = true;
     this.controls.update();
 
     window.addEventListener("resize", this.onWindowResize.bind(this));
@@ -136,27 +128,6 @@ export class Mujoco {
       "mouseleave",
       this.onMouseLeave.bind(this)
     );
-  }
-
-  _createFillLights() {
-    if (this.ambientLight) this.scene.remove(this.ambientLight);
-    if (this.hemiLight) this.scene.remove(this.hemiLight);
-
-    this.ambientLight = new THREE.AmbientLight(
-      new THREE.Color(this.theme.ambient),
-      0.2
-    );
-    this.ambientLight.name = "AmbientLight";
-    this.scene.add(this.ambientLight);
-
-    this.hemiLight = new THREE.HemisphereLight(
-      new THREE.Color(this.theme.hemi),
-      new THREE.Color(this.theme.hemi),
-      0.1
-    );
-    this.hemiLight.position.set(0, 1, 0);
-    this.hemiLight.name = "HemisphereLight";
-    this.scene.add(this.hemiLight);
   }
 
   onMouseMove(event) {
@@ -434,6 +405,9 @@ window.addEventListener("message", async (event) => {
 
   try {
     switch (event.data.type) {
+      case "STUDIO_VIEWPORT":
+        configureStudioViewport(viewer.scene, viewer.controls, event.data, true);
+        break;
       case "MJCF_SET_JOINT_VALUES": {
         if (!viewer.structure) break;
         for (const joint of viewer.structure.joints) {

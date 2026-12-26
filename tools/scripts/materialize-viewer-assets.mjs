@@ -61,7 +61,7 @@ export async function materializeAssets(repo = root, assets = VIEWER_ASSETS) {
         await fs.rm(dst, { recursive: true, force: true });
         await fs.rename(staging, dst);
       }
-      console.log(`Viewer assets verified: ${asset.dependency}@${asset.version}`);
+      if (!process.argv.includes("--quiet")) console.log(`Viewer assets verified: ${asset.dependency}@${asset.version}`);
     } finally {
       await fs.rm(staging, { recursive: true, force: true });
     }

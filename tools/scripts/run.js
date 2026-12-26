@@ -61,7 +61,7 @@ import {
   shouldBypassOutdatedVersionGate,
   VERSION_CHECK_STATES,
 } from './updateCheck.js';
-import { createTerminalLogger } from './terminalOutput.js';
+import { createTerminalLogger, localBrowserLink } from './terminalOutput.js';
 import { readUnknownErrorMessage } from './cliHelpers.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -70,7 +70,7 @@ const rootDir = join(__dirname, '..', '..');
 
 const { colors, log, logArrow } = createTerminalLogger();
 
-const verbose = /^(1|true|yes)$/i.test(process.env.URDF_STUDIO_VERBOSE || '');
+let verbose = false;
 
 function spawnNpm(args, options = {}) {
   const { command, argsPrefix } = getNpmCommand();
@@ -301,9 +301,10 @@ async function requestMissingAcknowledgements(missingAcknowledgements) {
 }
 
 async function main() {
-  console.log(banner);
-
   const parsedRunArgs = parseRunArgs(process.argv.slice(2));
+  verbose = parsedRunArgs.debug;
+  console.log(banner.trimEnd());
+
   if (parsedRunArgs.help) {
     printRuntimeHelp();
     return;
@@ -391,20 +392,15 @@ async function main() {
   for (const notice of recoveredPorts.notices) {
     log(`  ${notice}`, colors.yellow);
   }
+  if (verbose) {
+    for (const detail of recoveredPorts.diagnostics) log(`  ${detail}`, colors.gray);
+  }
   if (
     officialVersionStatus.state === VERSION_CHECK_STATES.behind ||
     officialVersionStatus.state === VERSION_CHECK_STATES.diverged
   ) {
     log(`  ${formatOfficialVersionStatusMessage(officialVersionStatus)}`, colors.yellow);
     log(`  Outdated-version gate bypassed. You are not on the latest official code.`, colors.yellow);
-  } else if (officialVersionStatus.state === VERSION_CHECK_STATES.ahead) {
-    log(`  ${formatOfficialVersionStatusMessage(officialVersionStatus)}`, colors.yellow);
-  } else if (
-    officialVersionStatus.state === VERSION_CHECK_STATES.custom ||
-    officialVersionStatus.state === VERSION_CHECK_STATES.unavailable ||
-    officialVersionStatus.state === VERSION_CHECK_STATES.skipped
-  ) {
-    log(`  ${formatOfficialVersionStatusMessage(officialVersionStatus)}`, colors.gray);
   } else if (verbose) {
     log(`  ${formatOfficialVersionStatusMessage(officialVersionStatus)}`, colors.gray);
   }
@@ -590,16 +586,22 @@ async function main() {
   }
 
   log('');
-  log('  Ready:', colors.reset);
-  for (const overviewLine of buildStartupOverviewLines({
-    localNetworkUrl: resolveLocalNetworkUrl(runtimeConfig),
-    remoteExposureIssues,
-    runtimeConfig,
-    runtimeUrls,
-    teamMode: parsedRunArgs.teamMode,
-    teamSharingGateway: useTeamSharingGateway,
-  })) {
-    log(`  ${overviewLine}`, colors.gray);
+  if (verbose) log('  Ready:', colors.reset);
+  const localUrl = new URL(runtimeUrls.webBaseUrl);
+  const localOnly = !parsedRunArgs.teamMode && !remoteExposureIssues.length &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(localUrl.hostname);
+  if (!verbose && localOnly) {
+    log(`  ${localBrowserLink(runtimeUrls.webBaseUrl)}`, colors.pinkBright);
+  } else {
+    const overview = buildStartupOverviewLines({
+      localNetworkUrl: resolveLocalNetworkUrl(runtimeConfig),
+      remoteExposureIssues,
+      runtimeConfig,
+      runtimeUrls,
+      teamMode: parsedRunArgs.teamMode,
+      teamSharingGateway: useTeamSharingGateway,
+    });
+    for (const line of overview) log(`  ${line}`, colors.gray);
   }
   if (
     wslWindowsLocalhostAccess.status === 'relay-started' ||
@@ -661,7 +663,6 @@ async function main() {
       }
     }
   }
-  log('');
   log('  Press Ctrl+C to stop', colors.gray);
   log('');
   

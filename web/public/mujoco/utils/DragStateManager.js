@@ -157,6 +157,7 @@ export class DragStateManager {
   }
   onPointer(evt) {
     if (!this.enabled) return;
+    if (evt.type === "pointerdown" && (evt.button !== 0 || evt.ctrlKey || evt.metaKey || evt.shiftKey || evt.altKey)) return;
 
     if (evt.type == "pointerdown") {
       this.start(evt.clientX, evt.clientY);
