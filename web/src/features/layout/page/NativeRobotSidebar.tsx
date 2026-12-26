@@ -4,6 +4,8 @@ import { SidebarDock } from "@/features/layout/page/SidebarDock";
 import { RightSidebarSurface } from "@/features/layout/page/RightSidebarSurface";
 import { SidebarWorldSection } from "@/features/layout/SidebarWorldSection";
 import { JointListItem } from "@/features/layout/JointListItem";
+import { JointValueRow } from "@/features/layout/JointValueRow";
+import { resolveJointValueRange } from "@/features/layout/jointValueRange";
 import type { JointLimitInfo } from "@/shared/lib/urdfBrowser";
 import { useCameraStore } from "@/shared/store/useCameraStore";
 import { useObjectStore } from "@/features/objects";
@@ -14,6 +16,7 @@ import { toast } from "sonner";
 import { API_BASE_URL } from "@/shared/config/api";
 
 type NativeRobotSidebarProps = {
+  angleUnit: "rad" | "deg";
   source: NativeRobotSource;
   width: number;
   isCollapsed: boolean;
@@ -22,6 +25,7 @@ type NativeRobotSidebarProps = {
 };
 
 export const NativeRobotSidebar = ({
+  angleUnit,
   source,
   width,
   isCollapsed,
@@ -180,6 +184,7 @@ export const NativeRobotSidebar = ({
                       {groupItems.map((item) => (
                         tab === "joints" ? (
                           <JointListItem
+                            angleUnit={angleUnit}
                             key={item.path}
                             jointName={item.name}
                             jointInfo={{
@@ -230,9 +235,9 @@ export const NativeRobotSidebar = ({
                 <div className="flex items-center justify-between text-[10px]">
                   <span className="font-medium text-foreground">{selectedJoint.name}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-muted-foreground">
+                    {source.format === "USD" && <span className="text-muted-foreground">
                       {selectedJoint.jointType === "revolute" ? `${(selectedJointValue * 180 / Math.PI).toFixed(1)}°` : `${selectedJointValue.toFixed(3)} m`}
-                    </span>
+                    </span>}
                     <button
                       type="button"
                       className="text-[9px] text-muted-foreground hover:text-foreground"
@@ -242,7 +247,24 @@ export const NativeRobotSidebar = ({
                     </button>
                   </div>
                 </div>
-                <input
+                {source.format === "MJCF" ? (
+                  <JointValueRow
+                    jointName={selectedJoint.name}
+                    jointType={selectedJoint.jointType ?? "revolute"}
+                    angleUnit={angleUnit}
+                    value={selectedJointValue}
+                    range={resolveJointValueRange({
+                      jointName: selectedJoint.name,
+                      currentValue: selectedJointValue,
+                      jointInfo: {
+                        type: selectedJoint.jointType ?? "revolute",
+                        lower: selectedJoint.lowerLimit ?? null,
+                        upper: selectedJoint.upperLimit ?? null,
+                      },
+                    })}
+                    onValueChange={value => setJointValue(selectedJoint.path, value)}
+                  />
+                ) : <input
                   type="range"
                   min={selectedJoint.lowerLimit ?? -1}
                   max={selectedJoint.upperLimit ?? 1}
@@ -251,7 +273,7 @@ export const NativeRobotSidebar = ({
                   className="mt-2 w-full accent-primary"
                   aria-label={`Move ${selectedJoint.name}`}
                   onChange={(event) => setJointValue(selectedJoint.path, Number(event.target.value))}
-                />
+                />}
                 <div className="mt-1 truncate text-[9px] text-muted-foreground" title={selectedJoint.path}>
                   {selectedJoint.body1Path ?? "Child body not identified"}
                 </div>

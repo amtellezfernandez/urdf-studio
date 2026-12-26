@@ -112,13 +112,13 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   expect(before).toBeCloseTo(0, 5);
   await slider.press("ArrowRight");
   await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeGreaterThan(before);
-  const drag = async (point, start) => {
+  const drag = async (point, start, direction = 1) => {
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
     const angles = [];
-    for (let step = 1; step <= 8; step++) {
-      await page.mouse.move(point.x, point.y - step * 6);
-      const target = start + step * 6 * 2.44 / 900;
+    for (let step = 1; step <= (direction === 1 ? 8 : 4); step++) {
+      await page.mouse.move(point.x, point.y - direction * step * 6);
+      const target = start + direction * step * 6 * 2.44 / 900;
       await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(target, 5);
       angles.push(Number(await slider.getAttribute("aria-valuenow")));
     }
@@ -156,8 +156,12 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await recover(saved);
   const recoveredPoint = (await inspectWrist()).point;
   expect(recoveredPoint).toBeDefined();
-  await drag(recoveredPoint, saved.angle);
+  await drag(recoveredPoint, saved.angle, -1);
   const updated = await wristPose();
-  expect(updated.angle).toBeGreaterThan(saved.angle);
-  await recover(updated);
+  expect(updated.angle).toBeLessThan(saved.angle);
+  expect(updated.angle).toBeGreaterThan(0);
+  await page.keyboard.press("Control+z");
+  await expect.poll(wristPose).toEqual(saved);
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.angle, 5);
+  await recover(saved);
 });

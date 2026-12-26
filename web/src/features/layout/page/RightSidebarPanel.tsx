@@ -169,6 +169,7 @@ const RightSidebarPanelBase = ({
   if (nativeRobotSource) {
     return (
       <NativeRobotSidebar
+        angleUnit={angleUnit}
         source={nativeRobotSource}
         width={rightSidebarWidth}
         isCollapsed={isRightSidebarCollapsed}

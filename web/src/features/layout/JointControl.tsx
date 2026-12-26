@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { CustomSlider } from "@/shared/ui/custom-slider";
+import { JointValueRow } from "@/features/layout/JointValueRow";
 import { NumberInput } from "@/shared/ui/number-input";
 import { Button } from "@/shared/ui/button";
 import { toast } from "sonner";
@@ -203,7 +203,6 @@ export const JointControl = ({
   const currentType = jointInfo?.type || JOINT_CONTROL_PARAMS.defaultJointType;
   const linear = currentType === "prismatic";
   const angleUnit = linear ? "rad" : preferredUnit;
-  const unit = linear ? "m" : angleUnit;
   const displayStep = linear ? 0.001 : angleUnit === "deg"
     ? JOINT_CONTROL_PARAMS.valueInput.degStep
     : JOINT_CONTROL_PARAMS.valueInput.radStep;
@@ -215,14 +214,14 @@ export const JointControl = ({
     useCallback((s) => s.jointValues[jointName] ?? 0, [jointName])
   );
   const resolvedValue = currentValue ?? storeJointValue;
-  const { displayMin: min, displayMax: max, clampLower, clampUpper, hasFiniteHardLimits } =
+  const range =
     resolveJointValueRange({
       jointName,
       jointInfo,
       currentValue: resolvedValue,
       groupLabel,
     });
-  const hasBothLimits = hasFiniteHardLimits;
+  const { displayMin: min, displayMax: max, clampLower, clampUpper, hasFiniteHardLimits: hasBothLimits } = range;
 
   const radPerDeg = DEG_TO_RAD;
   const {
@@ -487,7 +486,6 @@ export const JointControl = ({
 
   const valueColor = getJointValueColor(resolvedValue, min, max, hasBothLimits);
   const {
-    clampValue,
     handleValueKeyDown,
     handleValueMouseDown,
     handleValueWheel,
@@ -631,59 +629,15 @@ export const JointControl = ({
           alwaysExpanded ? "pt-0" : "pt-1"
         )}>
           {/* Value Slider */}
-          <BlenderPropertyRow label={linear ? "Pos" : "Angle"} labelWidth="w-12">
-            <div className="flex min-w-0 items-center gap-1">
-              <div className="flex-1">
-                <CustomSlider
-                  key={jointName}
-                  label={`Move ${jointName}`}
-                  onDragChange={currentValue === undefined ? setSliderDragging : undefined}
-                  value={[resolvedValue]}
-                  onValueChange={(nextSliderValue) => {
-                    if (isFixedJoint) return;
-                    onValueChange(nextSliderValue[0]);
-                  }}
-                  min={min}
-                  max={max}
-                  step={angleUnit === "deg" ? displayStep * DEG_TO_RAD : displayStep}
-                  disabled={isFixedJoint}
-                  jointType={currentType}
-                />
-              </div>
-              <span className="text-[9px] text-muted-foreground">{unit}</span>
-              <NumberInput
-                key={`${jointName}:${unit}`}
-                value={angleUnit === "deg" ? resolvedValue * RAD_TO_DEG : resolvedValue}
-                onValueChange={(nextDisplayValue) => {
-                  if (isFixedJoint) return;
-                  const radValue = angleUnit === "deg" ? nextDisplayValue * DEG_TO_RAD : nextDisplayValue;
-                  const clampedValue = clampValue(radValue);
-                  onValueChange(clampedValue);
-                }}
-                step={displayStep}
-                precision={linear ? 4 : 3}
-                aria-label={`${jointName} ${linear ? "position" : "angle"} (${unit})`}
-                inputMode="decimal"
-                min={
-                  Number.isFinite(clampLower)
-                    ? angleUnit === "deg"
-                      ? (clampLower as number) * RAD_TO_DEG
-                      : (clampLower as number)
-                    : undefined
-                }
-                max={
-                  Number.isFinite(clampUpper)
-                    ? angleUnit === "deg"
-                      ? (clampUpper as number) * RAD_TO_DEG
-                      : (clampUpper as number)
-                    : undefined
-                }
-                compact
-                className="w-16"
-                disabled={isFixedJoint}
-              />
-            </div>
-          </BlenderPropertyRow>
+          <JointValueRow
+            jointName={jointName}
+            jointType={currentType}
+            angleUnit={angleUnit}
+            value={resolvedValue}
+            range={range}
+            onValueChange={onValueChange}
+            onDragChange={currentValue === undefined ? setSliderDragging : undefined}
+          />
 
           <BlenderPropertyRow label="Motion" labelWidth="w-12" className="items-start">
             <div className={JOINT_CONTROL_PARAMS.dynamicLimitField.gridClassName}>

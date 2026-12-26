@@ -101,6 +101,7 @@ import { useMeshFilesState } from "@/features/viewer/useMeshFilesState";
 import { useRobotBoundingBoxSync } from "@/features/viewer/useRobotBoundingBoxSync";
 import { useRobotCameraCentering } from "@/features/viewer/useRobotCameraCentering";
 import { useRobotJointSync } from "@/features/viewer/useRobotJointSync";
+import { useJointDragUndo } from "@/features/viewer/useJointDragUndo";
 import { useViewerLinkHighlights } from "@/features/viewer/useViewerLinkHighlights";
 import {
   buildThumbnailCameraFrame,
@@ -348,6 +349,7 @@ const URDFModel = ({
   onSelectPart,
   onJointChange,
   onDragActiveChange,
+  onJointDragEnd,
   onWheelLocomotionIntent,
   onStudioBaseDragStart,
   onStudioBaseDragEnd,
@@ -396,6 +398,7 @@ const URDFModel = ({
   }) => void;
   onJointChange?: (jointName: string, value: number) => void;
   onDragActiveChange?: (active: boolean) => void;
+  onJointDragEnd: (joint: string, before: number, after: number) => void;
   onWheelLocomotionIntent?: () => void;
   onStudioBaseDragStart?: () => void;
   onStudioBaseDragEnd?: () => void;
@@ -1316,6 +1319,11 @@ const URDFModel = ({
         onStudioBaseDragEnd?.();
       }
       if (draggingJointRef.current) {
+        const name = draggingJointRef.current;
+        const value = resolveJointScalarValue(robotRef.current?.joints[name]);
+        if (dragStartRef.current && value !== undefined) {
+          onJointDragEnd(name, dragStartRef.current.angle, value);
+        }
         draggingJointRef.current = null;
         lastPointerRef.current = null;
         dragStartRef.current = null;
@@ -1340,6 +1348,7 @@ const URDFModel = ({
     isAssemblyWorkspace,
     onJointChange,
     onDragActiveChange,
+    onJointDragEnd,
     onStudioBaseDragEnd,
     rendererDomRef,
     setStoreJointValue,
@@ -1632,6 +1641,18 @@ export const Viewer3D = ({
     (state) => state.replaceObjectsBySource,
   );
   const selectedObjectId = useObjectStore((state) => state.selectedObjectId);
+  const { record: recordJointDrag } = useJointDragUndo(robot, (name, before, after) => {
+    const joint = robot?.joints[name];
+    if (!robot || !joint || readOnlyMode || isPlaying || isDraggingJoint || selectedObjectId ||
+        useJointStore.getState().jointValues[name] !== after) return false;
+    animationController.markManualJointChange();
+    joint.setJointValue(before);
+    robot.updateMatrixWorld(true);
+    if (onJointChange) onJointChange(name, before);
+    else setStoreJointValue(name, before, { enforceVelocity: false });
+    onJointSelect?.(name);
+    return true;
+  });
   const objectEditMode = useObjectStore((state) => state.editMode);
   const visibleCameraConfigs = useMemo(
     () =>
@@ -3848,6 +3869,7 @@ export const Viewer3D = ({
                   }
                 }}
                 onDragActiveChange={setIsDraggingJoint}
+                onJointDragEnd={recordJointDrag}
                 onWheelLocomotionIntent={armWheelLocomotion}
                 onStudioBaseDragStart={handleStudioBaseDragStart}
                 onStudioBaseDragEnd={handleStudioBaseDragEnd}

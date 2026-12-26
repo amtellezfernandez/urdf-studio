@@ -1,5 +1,6 @@
 import { useGPUMode } from "@/shared/hooks/use-gpu-mode";
 import { studioViewportSettings } from "@/features/viewer/ViewerSceneChrome";
+import { useJointDragUndo } from "@/features/viewer/useJointDragUndo";
 import { useEffect, useRef, useState } from "react";
 import {
   useNativeRobotStructureStore,
@@ -39,6 +40,13 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
   const viewerValues = useRef<Record<string, number> | null>(null);
+  const { record, undo } = useJointDragUndo(source.format === "MJCF" ? source : null, (path, before, after) => {
+    const state = useNativeRobotStructureStore.getState();
+    if (state.jointValues[path] !== after || !state.structure?.joints.some(joint => joint.path === path)) return false;
+    state.setJointValue(path, before);
+    state.selectPath(path);
+    return true;
+  });
 
   useEffect(() => {
     setStructure(null);
@@ -53,6 +61,16 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     const handleMessage = (event: MessageEvent): void => {
       if (event.source !== frameRef.current?.contentWindow) return;
+      if (source.format === "MJCF" && event.data?.type === "MJCF_UNDO_DRAG") undo();
+      if (source.format === "MJCF" && event.data?.type === "MJCF_DRAG_END") {
+        const { path, before, after } = event.data;
+        const state = useNativeRobotStructureStore.getState();
+        const joint = state.structure?.joints.find(item => item.path === path);
+        if (joint && state.jointValues[path] === after &&
+            before >= (joint.lowerLimit ?? -Infinity) && before <= (joint.upperLimit ?? Infinity)) {
+          record(path, before, after);
+        }
+      }
       if (event.data?.type === "MJCF_JOINT_CHANGE" && source.format === "MJCF") {
         const { path, value } = event.data;
         const state = useNativeRobotStructureStore.getState();
@@ -92,7 +110,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, record, undo]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

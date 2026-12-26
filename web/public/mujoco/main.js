@@ -105,6 +105,13 @@ export class Mujoco {
     this.hoveredBody = null;
     this.selectedBody = null;
     const canvas = this.renderer.domElement;
+    window.addEventListener("keydown", event => {
+      if (!event.repeat && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === "z" && !this.press && this.params.paused) {
+        event.preventDefault();
+        window.parent.postMessage({ type: "MJCF_UNDO_DRAG" }, window.location.origin);
+      }
+    });
     canvas.addEventListener("pointerdown", event => {
       if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
           !this.structure || !this.params.paused || this.press) return;
@@ -152,7 +159,14 @@ export class Mujoco {
   }
 
   endPress() {
-    if (this.press?.joint) this.controls.enabled = true;
+    if (this.press?.joint) {
+      this.controls.enabled = true;
+      const { addr, angle, joint } = this.press;
+      const value = this.state.qpos[addr];
+      if (value !== angle) {
+        window.parent.postMessage({ type: "MJCF_DRAG_END", path: joint.path, before: angle, after: value }, window.location.origin);
+      }
+    }
     this.press = null;
   }
 

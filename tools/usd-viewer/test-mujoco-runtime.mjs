@@ -61,8 +61,8 @@ test("local MJCF exposes an unnamed slide without assuming a robot layout", asyn
   await expect.poll(colors).toEqual([[0x23aaff, 0x23aaff], [0]]);
   const slider = page.getByRole("slider", { name: "Move joint_0" });
   await slider.press("End");
-  assert.equal(await slider.inputValue(), "0.3");
-  assert.equal(await slider.getAttribute("min"), "-0.2");
+  assert.equal(await slider.getAttribute("aria-valuenow"), "0.3");
+  assert.equal(await slider.getAttribute("aria-valuemin"), "-0.2");
   await page.getByRole("button", { name: /links \(/i }).click();
   await page.getByText("body_2", { exact: true }).click();
   await expect.poll(colors).toEqual([[0, 0], [0x23aaff]]);

@@ -82,6 +82,20 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
       angle: state.qpos[model.jnt_qposadr[id]],
     };
   });
+  const field = page.getByLabel("left_shoulder_pitch_joint angle (rad)");
+  await expect(field).toBeVisible();
+  const track = await slider.boundingBox();
+  const midY = track.y + track.height / 2;
+  await page.mouse.move(track.x + track.width * 0.4, midY);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * 0.6, midY, { steps: 6 });
+  await page.mouse.up();
+  const dragged = Number(await slider.getAttribute("aria-valuenow"));
+  await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(dragged, 5);
+  await expect.poll(async () => Number(await field.inputValue())).toBeCloseTo(dragged, 3);
+  await field.fill("0");
+  await field.press("Enter");
+  await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(0, 5);
   const before = await pose();
   await slider.press("ArrowRight");
   await expect.poll(async () => (await pose()).position).not.toEqual(before.position);
@@ -116,26 +130,25 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await slider.press("ArrowRight");
   await expect.poll(async () => (await pose()).shoulder).toBeGreaterThan(after.shoulder);
   expect((await pose()).position).not.toEqual(after.position);
-  const drag = async (point, start) => {
+  const drag = async (point, start, direction = 1) => {
     const box = await canvas.boundingBox();
     const x = box.x + point.x;
     const y = box.y + point.y;
     await page.mouse.move(x, y);
     await page.mouse.down();
     const angles = [];
-    const range = Number(await slider.getAttribute("max")) - Number(await slider.getAttribute("min"));
-    for (let step = 1; step <= 8; step++) {
-      await page.mouse.move(x, y - step * 6);
-      const target = start + step * 6 * range / box.height;
-      // The native range input rounds to the nearest 0.01 radian.
-      await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(target, 2);
+    const range = Number(await slider.getAttribute("aria-valuemax")) - Number(await slider.getAttribute("aria-valuemin"));
+    for (let step = 1; step <= (direction === 1 ? 8 : 4); step++) {
+      await page.mouse.move(x, y - direction * step * 6);
+      const target = start + direction * step * 6 * range / box.height;
+      await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(target, 5);
       await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(target, 5);
-      angles.push(Number(await slider.inputValue()));
+      angles.push(Number(await slider.getAttribute("aria-valuenow")));
     }
     await page.mouse.up();
     await page.mouse.move(0, 0);
     console.log("Shoulder angles", angles);
-    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(angles.at(-1), 2);
+    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(angles.at(-1), 5);
   };
   const recover = async saved => {
     await page.reload();
@@ -144,7 +157,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
     await page.getByRole("button", { name: "Recover", exact: true }).click();
     await expect.poll(() => canvas.evaluate(() => window.rendered.size), { timeout: 60000 }).toBe(22);
     await expect(slider).toBeVisible({ timeout: 30000 });
-    await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(saved.shoulder, 2);
+    await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.shoulder, 5);
     await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(saved.shoulder, 5);
     await expect.poll(async () => (await pose()).position).toEqual(saved.position);
     await checkHighlight("left_shoulder_pitch_joint");
@@ -154,8 +167,12 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await recover(saved);
   const recoveredPoint = await shoulderPoint();
   expect(recoveredPoint).toBeDefined();
-  await drag(recoveredPoint, saved.shoulder);
+  await drag(recoveredPoint, saved.shoulder, -1);
   const updated = await pose();
-  expect(updated.shoulder).toBeGreaterThan(saved.shoulder);
-  await recover(updated);
+  expect(updated.shoulder).toBeLessThan(saved.shoulder);
+  expect(updated.shoulder).toBeGreaterThan(0);
+  await page.keyboard.press("Control+z");
+  await expect.poll(pose).toEqual(saved);
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.shoulder, 5);
+  await recover(saved);
 });
