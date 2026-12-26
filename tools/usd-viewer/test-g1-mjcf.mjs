@@ -89,4 +89,28 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   expect(after.angle).toBe(before.angle);
   await page.getByText("left_elbow_joint", { exact: true }).first().click();
   await checkHighlight("left_elbow_joint");
+  const point = await canvas.evaluate(element => {
+    const viewer = window.viewer;
+    const joint = viewer.structure.joints.find(item => item.name === "left_shoulder_pitch_joint");
+    const body = viewer.bodies[joint.body1Path.split("/")[1]];
+    const center = body.getWorldPosition(body.position.clone()).project(viewer.camera);
+    const box = element.getBoundingClientRect();
+    for (let radius = 0; radius <= 40; radius += 2) {
+      for (let dx = -radius; dx <= radius; dx += 2) {
+        for (let dy = -radius; dy <= radius; dy += 2) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+          const x = Math.round((center.x + 1) * box.width / 2 + dx);
+          const y = Math.round((1 - center.y) * box.height / 2 + dy);
+          if (viewer.pickBody({ clientX: box.x + x, clientY: box.y + y }) === body) return { x, y };
+        }
+      }
+    }
+  });
+  expect(point).toBeDefined();
+  await canvas.click({ position: point });
+  await checkHighlight("left_shoulder_pitch_joint");
+  await expect(slider).toBeVisible();
+  await slider.press("ArrowRight");
+  await expect.poll(async () => (await pose()).shoulder).toBeGreaterThan(after.shoulder);
+  expect((await pose()).position).not.toEqual(after.position);
 });

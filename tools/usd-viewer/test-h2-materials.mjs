@@ -47,10 +47,11 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await page.getByPlaceholder("Search joints...").fill("left_wrist");
   await page.getByTitle("Expand joint section").first().click();
   await expect(wrist).toBeVisible();
-  const pieces = await page.evaluate(async () => {
+  const { pieces, point } = await page.evaluate(async () => {
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
     const { _roots } = await import(fiber.name);
     const meshes = [];
+    let point;
     for (const root of _roots.values()) root.store.getState().scene.traverseVisible(node => {
       if (!node.isURDFRobot) return;
       for (const [name, link] of Object.entries(node.links)) {
@@ -60,10 +61,32 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
           });
         }
       }
+      const { camera, gl, raycaster } = root.store.getState();
+      const wrist = node.links.left_wrist_yaw_link;
+      const center = wrist.getWorldPosition(wrist.position.clone()).project(camera);
+      const box = gl.domElement.getBoundingClientRect();
+      const pixel = center.clone();
+      // Find an exposed part of the wrist, accounting for the hand and forearm.
+      for (let radius = 0; radius <= 40 && !point; radius += 2) {
+        for (let dx = -radius; dx <= radius && !point; dx += 2) {
+          for (let dy = -radius; dy <= radius; dy += 2) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+            pixel.set(center.x + 2 * dx / box.width, center.y + 2 * dy / box.height, 0);
+            raycaster.setFromCamera(pixel, camera);
+            let hit = raycaster.intersectObject(node, true).find(h => h.object.visible)?.object;
+            while (hit && !hit.isURDFLink) hit = hit.parent;
+            if (hit === wrist) {
+              point = { x: box.x + (pixel.x + 1) * box.width / 2, y: box.y + (1 - pixel.y) * box.height / 2 };
+              break;
+            }
+          }
+        }
+      }
+      window.wristAngle = () => node.joints.left_wrist_yaw_joint.angle;
     });
     window.highlighted = () => meshes.filter(({ mesh, original }) => mesh.material !== original)
       .map(({ name, mesh }) => [name, ...[mesh.material].flat().map(material => material.emissive?.getHex())]);
-    return meshes.map(({ name }) => name);
+    return { pieces: meshes.map(({ name }) => name), point };
   });
   const expected = pieces.filter(name => ["left_wrist_yaw_link", "left_hand_C_MC"].includes(name));
   expect(expected).toEqual(expect.arrayContaining(["left_wrist_yaw_link", "left_hand_C_MC"]));
@@ -76,4 +99,13 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await page.mouse.move(0, 0);
   await expect.poll(async () => (await highlighted()).map(([name]) => name))
     .toEqual(pieces.filter(name => name === "left_wrist_pitch_link"));
+  expect(point).toBeDefined();
+  await page.mouse.click(point.x, point.y);
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => (await highlighted()).map(([name]) => name)).toEqual(expected);
+  const slider = page.getByRole("slider", { name: "Move left_wrist_yaw_joint", exact: true }).first();
+  await expect(slider).toBeVisible();
+  const before = await page.evaluate(() => window.wristAngle());
+  await slider.press("ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeGreaterThan(before);
 });
