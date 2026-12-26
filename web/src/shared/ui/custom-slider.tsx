@@ -98,6 +98,7 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
           const values: Record<string, number> = {
             ArrowLeft: current - step, ArrowDown: current - step,
             ArrowRight: current + step, ArrowUp: current + step,
+            PageUp: current + 10 * step, PageDown: current - 10 * step,
             Home: lower, End: upper,
           };
           if (values[event.key] === undefined) return;

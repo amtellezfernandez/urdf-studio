@@ -235,9 +235,6 @@ export const NativeRobotSidebar = ({
                 <div className="flex items-center justify-between text-[10px]">
                   <span className="font-medium text-foreground">{selectedJoint.name}</span>
                   <div className="flex items-center gap-2">
-                    {source.format === "USD" && <span className="text-muted-foreground">
-                      {selectedJoint.jointType === "revolute" ? `${(selectedJointValue * 180 / Math.PI).toFixed(1)}°` : `${selectedJointValue.toFixed(3)} m`}
-                    </span>}
                     <button
                       type="button"
                       className="text-[9px] text-muted-foreground hover:text-foreground"
@@ -247,33 +244,22 @@ export const NativeRobotSidebar = ({
                     </button>
                   </div>
                 </div>
-                {source.format === "MJCF" ? (
-                  <JointValueRow
-                    jointName={selectedJoint.name}
-                    jointType={selectedJoint.jointType ?? "revolute"}
-                    angleUnit={angleUnit}
-                    value={selectedJointValue}
-                    range={resolveJointValueRange({
-                      jointName: selectedJoint.name,
-                      currentValue: selectedJointValue,
-                      jointInfo: {
-                        type: selectedJoint.jointType ?? "revolute",
-                        lower: selectedJoint.lowerLimit ?? null,
-                        upper: selectedJoint.upperLimit ?? null,
-                      },
-                    })}
-                    onValueChange={value => setJointValue(selectedJoint.path, value)}
-                  />
-                ) : <input
-                  type="range"
-                  min={selectedJoint.lowerLimit ?? -1}
-                  max={selectedJoint.upperLimit ?? 1}
-                  step={selectedJoint.jointType === "revolute" ? 0.01 : 0.001}
+                <JointValueRow
+                  jointName={selectedJoint.name}
+                  jointType={selectedJoint.jointType ?? "revolute"}
+                  angleUnit={angleUnit}
                   value={selectedJointValue}
-                  className="mt-2 w-full accent-primary"
-                  aria-label={`Move ${selectedJoint.name}`}
-                  onChange={(event) => setJointValue(selectedJoint.path, Number(event.target.value))}
-                />}
+                  range={resolveJointValueRange({
+                    jointName: selectedJoint.name,
+                    currentValue: selectedJointValue,
+                    jointInfo: {
+                      type: selectedJoint.jointType ?? "revolute",
+                      lower: selectedJoint.lowerLimit ?? null,
+                      upper: selectedJoint.upperLimit ?? null,
+                    },
+                  })}
+                  onValueChange={value => setJointValue(selectedJoint.path, value)}
+                />
                 <div className="mt-1 truncate text-[9px] text-muted-foreground" title={selectedJoint.path}>
                   {selectedJoint.body1Path ?? "Child body not identified"}
                 </div>

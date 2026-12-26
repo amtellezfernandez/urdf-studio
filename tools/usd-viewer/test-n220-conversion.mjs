@@ -134,9 +134,9 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   for (const name of ["joint_2", "joint_3"]) {
     await page.getByText(name, { exact: true }).first().click();
     const slider = page.getByRole("slider", { name: "Move " + name });
-    const before = Number(await slider.inputValue());
+    const before = Number(await slider.getAttribute("aria-valuenow"));
     await slider.press(name === "joint_2" ? "PageDown" : "PageUp");
-    pose.push(Number(await slider.inputValue()));
+    pose.push(Number(await slider.getAttribute("aria-valuenow")));
     assert.notEqual(pose.at(-1), before);
   }
   assert.ok(pose.every(value => value !== 0));
