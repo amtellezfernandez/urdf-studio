@@ -83,6 +83,7 @@ export const CoreFolderUploadScreen = ({
     []
   );
   const {
+    assetProgress,
     clearLastLocalFolder,
     closeRepository,
     handleFolderSelect,
@@ -269,7 +270,7 @@ export const CoreFolderUploadScreen = ({
               <Bot className="h-3.5 w-3.5" />
             )}
             <span role="status">
-              {isLoadingSetup ? "Loading robot…" : loadedRobotName ? "Loaded Robot" : "Selected Robot"}
+              {isLoadingSetup ? assetProgress ?? "Loading robot…" : loadedRobotName ? "Loaded Robot" : "Selected Robot"}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">

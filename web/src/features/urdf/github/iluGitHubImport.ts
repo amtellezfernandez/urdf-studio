@@ -35,7 +35,7 @@ export const fetchIluGitHubRepoFiles = async (
 export const buildIluGitHubCandidateFileList = (
   source: IluGitHubRepoSource & { files: GitHubFile[]; token?: string },
   candidatePath: string,
-  options?: { additionalUrdfPaths?: string[] }
+  options?: { additionalUrdfPaths?: string[]; onProgress?: (completed: number, total: number) => void }
 ): Promise<FileList> =>
   convertGitHubFilesToFileList(
     source.files,
@@ -44,7 +44,7 @@ export const buildIluGitHubCandidateFileList = (
     source.repo,
     source.token,
     {
-      additionalUrdfPaths: options?.additionalUrdfPaths,
+      ...options,
       branch: source.branch,
     }
   );

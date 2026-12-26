@@ -150,7 +150,7 @@ async def publish_ilu_gallery_job(job_id: str) -> IluGalleryPublishResponse:
 
 
 @router.get("/repo-contents")
-async def get_ilu_repo_contents(
+def get_ilu_repo_contents(
     owner: str = Query(..., min_length=1),
     repo: str = Query(..., min_length=1),
     path: str = Query(""),
@@ -163,7 +163,7 @@ async def get_ilu_repo_contents(
 
 
 @router.get("/repo-candidates")
-async def get_ilu_repo_candidates(
+def get_ilu_repo_candidates(
     owner: str = Query(..., min_length=1),
     repo: str = Query(..., min_length=1),
     path: str = Query(""),
@@ -204,7 +204,7 @@ async def post_ilu_repo_gallery_preview(payload: IluGalleryRepoPreviewRequest) -
 
 
 @router.get("/file")
-async def get_ilu_repo_file(
+def get_ilu_repo_file(
     owner: str = Query(..., min_length=1),
     repo: str = Query(..., min_length=1),
     path: str = Query(..., min_length=1),
@@ -219,12 +219,12 @@ async def get_ilu_repo_file(
 
 
 @router.post("/expand", response_model=XacroExpandResponse)
-async def expand_ilu_xacro_endpoint(payload: XacroExpandRequest) -> XacroExpandResponse:
+def expand_ilu_xacro_endpoint(payload: XacroExpandRequest) -> XacroExpandResponse:
     urdf, stderr = expand_xacro(payload)
     return XacroExpandResponse(urdf=urdf, stderr=stderr)
 
 
 @router.post("/expand-github", response_model=XacroExpandResponse)
-async def expand_ilu_github_xacro_endpoint(payload: GitHubXacroExpandRequest) -> XacroExpandResponse:
+def expand_ilu_github_xacro_endpoint(payload: GitHubXacroExpandRequest) -> XacroExpandResponse:
     urdf, stderr = expand_github_xacro(payload)
     return XacroExpandResponse(urdf=urdf, stderr=stderr)

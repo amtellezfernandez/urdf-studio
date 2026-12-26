@@ -50,6 +50,10 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
   });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  page.on("pageerror", error => console.error(error.message));
+  page.on("response", response => {
+    if (response.status() >= 400) console.error(response.status(), response.url().split("?")[0]);
+  });
   await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
   await page.addInitScript(() => localStorage.setItem("urdf-studio-optional-runtime-onboarding-v1", "seen"));
   await page.goto(process.env.STUDIO_URL ?? "http://127.0.0.1:5173");
@@ -62,7 +66,10 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
     await picker.getByRole("button", { name: file, exact: true }).click({ timeout: 60000 });
     await expect(picker.getByText("Mesh references checked")).toBeVisible({ timeout: 60000 });
     await picker.getByRole("button", { name: "Load", exact: true }).click();
-    await expect.poll(() => snapshot(page), { timeout: 120000 }).not.toBeNull();
+    await expect.poll(() => snapshot(page), { timeout: 60000 }).not.toBeNull().catch(async error => {
+      console.error((await page.locator("body").innerText()).slice(-500));
+      throw error;
+    });
     return snapshot(page);
   }
   const original = await importRobot(path);
@@ -120,12 +127,17 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
     await expect(input).toHaveValue(repo);
     await expect(page.getByText(file, { exact: true })).toBeVisible();
     await expect(picker).toHaveCount(0);
+    const start = performance.now();
     await load.click();
-    await expect(page.getByText("Loading robot…", { exact: true })).toBeVisible();
-    await expect.poll(() => snapshot(page), { timeout: 120000 }).not.toBeNull();
+    await expect(page.getByText(/Loading robot…|Downloading files|Preparing robot…/)).toBeVisible();
+    await expect.poll(() => snapshot(page), { timeout: 60000 }).not.toBeNull().catch(async error => {
+      console.error((await page.locator("body").innerText()).slice(-500));
+      throw error;
+    });
     const reopened = await snapshot(page);
+    const seconds = (performance.now() - start) / 1000;
     assert.deepEqual(reopened.meshes, expected.meshes);
     assert.equal(reopened.angle, expected.angle);
-    console.log("Reopened", file, "with meshes on", Object.keys(reopened.meshes).length, "links");
+    console.log("Reopened", file, "in", seconds.toFixed(2), "seconds with meshes on", Object.keys(reopened.meshes).length, "links");
   }
 });

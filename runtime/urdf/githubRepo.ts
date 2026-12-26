@@ -178,6 +178,7 @@ const repoContentsMemoryCache = new Map<string, RepoContentsCacheEntry>();
 const repoContentsInFlight = new Map<string, Promise<GitHubFile[]>>();
 const GITHUB_FILE_CONTENT_CACHE_TTL_MS = GITHUB_REPO_PARAMS.fileContentCacheTtlMs;
 const GITHUB_FILE_CONTENT_CACHE_MAX_ENTRIES = GITHUB_REPO_PARAMS.fileContentCacheMaxEntries;
+const MAX_FILE_CACHE_BYTES = 64 * 1024 * 1024;
 const gitHubFileContentCache = new Map<string, GitHubFileContentCacheEntry>();
 const gitHubFileContentInFlight = new Map<string, Promise<GitHubFileContentResult>>();
 
@@ -193,14 +194,18 @@ const writeGitHubFileContentCache = (
   cacheKey: string,
   result: GitHubFileContentResult
 ): void => {
+  if (result.content.size > MAX_FILE_CACHE_BYTES) return;
   gitHubFileContentCache.set(cacheKey, {
     expiresAt: Date.now() + GITHUB_FILE_CONTENT_CACHE_TTL_MS,
     value: result,
   });
 
-  while (gitHubFileContentCache.size > GITHUB_FILE_CONTENT_CACHE_MAX_ENTRIES) {
+  let bytes = 0;
+  for (const entry of gitHubFileContentCache.values()) bytes += entry.value.content.size;
+  while (bytes > MAX_FILE_CACHE_BYTES || gitHubFileContentCache.size > GITHUB_FILE_CONTENT_CACHE_MAX_ENTRIES) {
     const oldestCacheKey = gitHubFileContentCache.keys().next().value as string | undefined;
     if (!oldestCacheKey) break;
+    bytes -= gitHubFileContentCache.get(oldestCacheKey)!.value.content.size;
     gitHubFileContentCache.delete(oldestCacheKey);
   }
 };
@@ -387,7 +392,7 @@ async function fetchRepoContentsFromBackend(
   const url = buildGitHubBackendRepoContentsUrl(owner, repo, path, branch);
   let response: Response;
   try {
-    response = await fetch(url);
+    response = await fetch(url, { signal: AbortSignal.timeout(30000) });
   } catch (error) {
     if (isGitHubNetworkFetchFailure(error)) {
       throw new Error(`Backend GitHub proxy is unreachable. ${error instanceof Error ? error.message : ""}`.trim());
@@ -1478,9 +1483,9 @@ async function getGitHubFileContent(
   blobSha?: string,
   directUrl?: string
 ): Promise<GitHubFileContentResult> {
-  const cacheable = isCacheableGitHubContentPath(filePath);
+  const cacheable = Boolean(blobSha) || isCacheableGitHubContentPath(filePath);
   const cacheKey = cacheable
-    ? buildFileContentCacheKey(owner, repo, filePath, accessToken, directUrl || blobSha)
+    ? buildFileContentCacheKey(owner, repo, filePath, accessToken, blobSha || directUrl)
     : "";
 
   if (cacheable) {
@@ -1504,7 +1509,7 @@ async function getGitHubFileContent(
     if (directUrl) {
       const resolvedDirectUrl = toFetchableUrl(directUrl);
       try {
-        const directResponse = await fetch(resolvedDirectUrl);
+        const directResponse = await fetch(resolvedDirectUrl, { signal: AbortSignal.timeout(30000) });
         if (directResponse.ok) {
           const content = await directResponse.arrayBuffer();
           const result = createGitHubFileContentResult(content, mimeType);
@@ -1870,7 +1875,7 @@ export async function fetchGitHubFilesAsFileObjects(
   repo: string,
   accessToken: string | undefined,
   targetFiles: GitHubFile[],
-  options?: { requiredPaths?: string[] }
+  options?: { requiredPaths?: string[]; onProgress?: (completed: number, total: number) => void }
 ): Promise<File[]> {
   const pathMap = getLowerCaseFileMap(files);
   const queue: GitHubFile[] = [];
@@ -1895,6 +1900,8 @@ export async function fetchGitHubFilesAsFileObjects(
   targetFiles.forEach(enqueue);
 
   let index = 0;
+  let completed = 0;
+  options?.onProgress?.(0, queue.length);
 
   while (index < queue.length) {
     const batch = queue.slice(index, index + GITHUB_FILE_FETCH_BATCH_SIZE);
@@ -1938,6 +1945,8 @@ export async function fetchGitHubFilesAsFileObjects(
             requiredPathErrors.set(normalizedPath, `Failed to fetch ${file.path} from GitHub.`);
           }
           // Continue processing other files even if one fails
+        } finally {
+          options?.onProgress?.(++completed, queue.length);
         }
       })
     );
@@ -1972,7 +1981,7 @@ export async function convertGitHubFilesToFileList(
   owner: string,
   repo: string,
   accessToken?: string,
-  options?: { additionalUrdfPaths?: string[]; branch?: string }
+  options?: { additionalUrdfPaths?: string[]; branch?: string; onProgress?: (completed: number, total: number) => void }
 ): Promise<FileList> {
   const dataTransfer = new DataTransfer();
   let resolvedFiles = files;
@@ -2215,7 +2224,8 @@ export async function convertGitHubFilesToFileList(
       new Map(
         [...matchedFiles, ...packageXmlFiles].map((file) => [file.path, file])
       ).values()
-    )
+    ),
+    { onProgress: options?.onProgress }
   );
 
   meshFiles.forEach((fileObj) => {

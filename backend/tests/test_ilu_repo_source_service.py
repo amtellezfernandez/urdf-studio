@@ -191,6 +191,23 @@ def test_list_repo_contents_ignores_non_string_entry_path_and_sha(monkeypatch) -
     )
 
 
+def test_blob_cache_is_scoped_to_revision_and_credentials(monkeypatch) -> None:
+    calls = []
+    token = "first"
+    monkeypatch.setattr(ilu_repo_source, "resolve_server_github_token", lambda: token)
+
+    def bridge(command, payload):
+        calls.append(payload["sha"])
+        return {"contentBase64": base64.b64encode(b"mesh").decode("ascii")}
+
+    monkeypatch.setattr(ilu_repo_source, "_run_bridge", bridge)
+    for sha in ["a" * 40, "a" * 40, "b" * 40]:
+        assert fetch_file_bytes("test", "cache", "mesh.stl", sha)[0] == b"mesh"
+    token = "second"
+    fetch_file_bytes("test", "cache", "mesh.stl", "b" * 40)
+    assert calls == ["a" * 40, "b" * 40, "b" * 40]
+
+
 def test_fetch_file_bytes_uses_ilu_bridge(monkeypatch) -> None:
     calls: list[list[str]] = []
     monkeypatch.setattr("backend.services.ilu_repo_source.resolve_server_github_token", lambda: "server-token")

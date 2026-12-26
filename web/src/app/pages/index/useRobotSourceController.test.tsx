@@ -207,6 +207,7 @@ describe("useRobotSourceController", () => {
     });
 
     expect(harness.onGitHubSelectedMock).toHaveBeenCalledWith({
+      onProgress: expect.any(Function),
       repoUrl: ROBOT_SOURCE_CONTROLLER_TEST_FIXTURES.githubRepoUrl,
       urdfPath: ROBOT_SOURCE_CONTROLLER_TEST_FIXTURES.githubUrdfPath,
     });

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import http.client
 import json
 import math
@@ -18,6 +19,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from io import BytesIO
+from threading import Lock
 from typing import TypeAlias
 from urllib.parse import urlencode
 
@@ -898,6 +900,13 @@ def list_repo_candidates(
             raise
 
 
+# Keep immutable GitHub blobs available across browser reloads, scoped to the
+# credentials used to read them. Archive fallbacks can contain a newer revision.
+_blob_lock = Lock()
+_blob_cache: OrderedDict[tuple[str, ...], tuple[float, bytes, str]] = OrderedDict()
+_BLOB_CACHE_LIMIT = 64 * 1024 * 1024
+
+
 def fetch_file_bytes(
     owner: str,
     repo: str,
@@ -905,8 +914,18 @@ def fetch_file_bytes(
     sha: str | None = None,
     branch: str | None = None,
 ) -> tuple[bytes, str]:
+    access_token = resolve_server_github_token()
+    key = None
+    if sha and re.fullmatch(r"[a-f0-9]{40}", sha):
+        scope = hashlib.sha256((access_token or "").encode()).hexdigest()
+        key = (owner, repo, path, sha, scope)
+        with _blob_lock:
+            cached = _blob_cache.get(key)
+            if cached and cached[0] > time.monotonic():
+                _blob_cache.move_to_end(key)
+                return cached[1], cached[2]
+            _blob_cache.pop(key, None)
     try:
-        access_token = resolve_server_github_token()
         payload = _run_bridge(
             "file-bytes",
             {
@@ -928,6 +947,14 @@ def fetch_file_bytes(
         mime_type = payload.get("mimeType")
         if not isinstance(mime_type, str) or not mime_type:
             mime_type = _guess_repository_file_mime_type(path)
+        if key and len(raw) <= _BLOB_CACHE_LIMIT:
+            with _blob_lock:
+                _blob_cache[key] = (time.monotonic() + 300, raw, mime_type)
+                _blob_cache.move_to_end(key)
+                size = sum(len(entry[1]) for entry in _blob_cache.values())
+                while size > _BLOB_CACHE_LIMIT or len(_blob_cache) > 256:
+                    _, evicted = _blob_cache.popitem(last=False)
+                    size -= len(evicted[1])
         return raw, mime_type
     except GitHubPublicProxyError:
         snapshot = _load_public_archive_snapshot(owner, repo, branch)

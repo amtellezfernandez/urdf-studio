@@ -146,7 +146,7 @@ describe("CoreFolderUploadScreen", () => {
         clickButton(getButtonByText(dialog, "Load"));
         await flushAsyncWork();
       });
-      expect(screen.actions.onGitHubSelected).toHaveBeenCalledWith({ repoUrl, urdfPath: paths[1] });
+      expect(screen.actions.onGitHubSelected).toHaveBeenCalledWith({ repoUrl, urdfPath: paths[1], onProgress: expect.any(Function) });
       const reopened = await renderCoreFolderUploadScreen();
       try {
         const recent = getButtonByText(reopened.container, "robot.urdf");
@@ -161,7 +161,7 @@ describe("CoreFolderUploadScreen", () => {
         expect(toastErrorMock).toHaveBeenCalledWith("Offline");
         expect(load.disabled).toBe(false);
         await act(async () => load.form!.requestSubmit(load));
-        expect(reopened.actions.onGitHubSelected).toHaveBeenLastCalledWith({ repoUrl, urdfPath: paths[1] });
+        expect(reopened.actions.onGitHubSelected).toHaveBeenLastCalledWith({ repoUrl, urdfPath: paths[1], onProgress: expect.any(Function) });
       } finally {
         await reopened.unmount();
       }

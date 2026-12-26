@@ -92,6 +92,7 @@ export const useRobotSourceController = ({
   const [githubUrdfPath, setGithubUrdfPath] = useState("");
   const [urlSource, setUrlSource] = useState("");
   const [robotSourceDropActive, setRobotSourceDropActive] = useState(false);
+  const [assetProgress, setAssetProgress] = useState<string | null>(null);
   const [isLoadingGithub, setIsLoadingGithub] = useState(false);
   const [isLoadingUrl, setIsLoadingUrl] = useState(false);
   const [loadedRobotName, setLoadedRobotName] = useState<string | null>(null);
@@ -187,10 +188,16 @@ export const useRobotSourceController = ({
         load: async () => {
           setIsLoadingGithub(true);
           try {
-            await onGitHubSelected({ repoUrl, urdfPath: urdfPath || undefined });
+            await onGitHubSelected({
+              repoUrl, urdfPath: urdfPath || undefined,
+              onProgress: (completed, total) => setAssetProgress(
+                completed < total ? `Downloading files ${completed} / ${total}` : "Preparing robot…"
+              ),
+            });
             setLoadedRobotName(label);
             rememberRecentRobotSource(source);
           } finally {
+            setAssetProgress(null);
             setIsLoadingGithub(false);
           }
         },
@@ -349,6 +356,7 @@ export const useRobotSourceController = ({
     githubUrdfPath,
     handleFolderSelect,
     handleRobotSourceDrop,
+    assetProgress,
     isLoadingGithub,
     isLoadingUrl,
     lastLocalFolder,

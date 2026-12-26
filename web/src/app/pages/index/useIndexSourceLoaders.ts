@@ -24,14 +24,14 @@ import type { SourceEntryGitHubParams } from "@/app/pages/index/sourceEntryTypes
 import type { GitHubSource } from "@/shared/store/useGitHubSourceStore";
 import type { NativeRobotFormat } from "@/features/layout/page/NativeRobotViewer";
 
-export async function fetchMjcfPackage(files: GitHubFile[], primary: GitHubFile, owner: string, repo: string, token?: string) {
+export async function fetchMjcfPackage(files: GitHubFile[], primary: GitHubFile, owner: string, repo: string, token?: string, onProgress?: SourceEntryGitHubParams["onProgress"]) {
   const index = new Map(files.map(file => [file.path.toLowerCase(), file]));
   const assets = new Set<GitHubFile>();
   const xmlFiles: File[] = [];
   const resolverUrl = new URL(import.meta.env.BASE_URL + "mujoco/resolveMjcfDependencies.js", location.href).href;
   const { resolveMjcfDependencies } = await import(/* @vite-ignore */ resolverUrl);
-  const download = (targets: GitHubFile[]) => fetchGitHubFilesAsFileObjects(
-    files, owner, repo, token, targets, { requiredPaths: targets.map(file => file.path) }
+  const download = (targets: GitHubFile[], report?: SourceEntryGitHubParams["onProgress"]) => fetchGitHubFilesAsFileObjects(
+    files, owner, repo, token, targets, { requiredPaths: targets.map(file => file.path), onProgress: report }
   );
   await resolveMjcfDependencies(primary.path, async (path: string) => {
     const xml = index.get(path.toLowerCase());
@@ -45,7 +45,7 @@ export async function fetchMjcfPackage(files: GitHubFile[], primary: GitHubFile,
     assets.add(asset);
     return true;
   });
-  return [...xmlFiles, ...await download([...assets])];
+  return [...xmlFiles, ...await download([...assets], onProgress)];
 }
 
 type UseIndexSourceLoadersParams = {
@@ -76,7 +76,7 @@ export const useIndexSourceLoaders = ({
   );
 
   const handleLoadGitHubSource = useCallback(
-    async ({ repoUrl, urdfPath, assetPath, token }: SourceEntryGitHubParams) => {
+    async ({ repoUrl, urdfPath, assetPath, token, onProgress }: SourceEntryGitHubParams) => {
       const repoInfo = parseGitHubUrl(repoUrl);
       if (!repoInfo) {
         throw new Error("Enter a valid GitHub repository URL.");
@@ -103,13 +103,14 @@ export const useIndexSourceLoaders = ({
         const packageFiles = files.filter((file) => file.type === "file" &&
           (!parent || file.path === parent || file.path.startsWith(`${parent}/`)));
         const fileObjects = format === "MJCF"
-          ? await fetchMjcfPackage(files, nativePrimary, repoInfo.owner, repoInfo.repo, token)
+          ? await fetchMjcfPackage(files, nativePrimary, repoInfo.owner, repoInfo.repo, token, onProgress)
           : await fetchGitHubFilesAsFileObjects(
           files,
           repoInfo.owner,
           repoInfo.repo,
           token,
-          packageFiles
+          packageFiles,
+          { onProgress }
         );
         await onNativeRobotSelected(fileObjects, nativePrimary.path, format);
         toast.success(`Loaded ${nativePrimary.path} from GitHub`);
@@ -132,7 +133,8 @@ export const useIndexSourceLoaders = ({
             path: repoInfo.path,
             token,
           },
-          candidatePath
+          candidatePath,
+          { onProgress }
         );
 
         setGitHubSource({

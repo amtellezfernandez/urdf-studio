@@ -6,6 +6,7 @@ export type SourceEntryGitHubParams = {
   urdfPath?: string;
   assetPath?: string;
   token?: string;
+  onProgress?: (completed: number, total: number) => void;
 };
 
 export type SourceEntryWorldLayoutImportOptions = {

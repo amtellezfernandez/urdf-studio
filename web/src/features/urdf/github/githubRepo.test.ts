@@ -7,6 +7,7 @@ import {
   convertGitHubFilesToFileList,
   extractMeshReferencesFromURDF,
   fetchRepoContents,
+  fetchGitHubFilesAsFileObjects,
   findURDFCandidates,
   parseGitHubUrl,
   resolveMeshPathGeneric,
@@ -167,6 +168,25 @@ describe("parseGitHubUrl", () => {
       path: "robots/demo arm/urdf",
     });
   });
+});
+
+it("reports mesh downloads and reuses only the same file revision", async () => {
+  const fetchMock = vi.fn(async () => new Response("mesh"));
+  vi.stubGlobal("fetch", fetchMock);
+  const asset = { ...file("mesh.stl"), sha: "first", download_url: "https://example.com/mesh.stl" };
+  const onProgress = vi.fn();
+  const load = (entry: GitHubFile) =>
+    fetchGitHubFilesAsFileObjects([entry], "acme", "robot", undefined, [entry], { onProgress });
+  try {
+    await load(asset);
+    expect(onProgress.mock.calls).toEqual([[0, 1], [1, 1]]);
+    await load(asset);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await load({ ...asset, sha: "second" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("convertGitHubFilesToFileList dependency resolution", () => {
