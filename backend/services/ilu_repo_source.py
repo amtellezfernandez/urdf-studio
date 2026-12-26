@@ -925,6 +925,20 @@ def fetch_file_bytes(
                 _blob_cache.move_to_end(key)
                 return cached[1], cached[2]
             _blob_cache.pop(key, None)
+    if key and not access_token and branch:
+        # Public trees already provide the blob revision. Avoid starting a Node
+        # process and fetching a repository archive for every individual mesh.
+        path_parts = (owner, repo, branch, path)
+        if all(part and not any(segment in ("", ".", "..") for segment in part.split("/")) for part in path_parts):
+            url = "https://raw.githubusercontent.com/" + "/".join(urllib.parse.quote(part) for part in path_parts)
+            try:
+                raw = _fetch_url_bytes(url, max_bytes=GITHUB_PUBLIC_ARCHIVE_MAX_SINGLE_FILE_BYTES)
+            except GitHubPublicProxyError:
+                pass
+            else:
+                digest = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+                if digest == sha:
+                    return raw, _guess_repository_file_mime_type(path)
     try:
         payload = _run_bridge(
             "file-bytes",

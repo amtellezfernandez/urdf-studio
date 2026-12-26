@@ -47,5 +47,6 @@ export {
   normalizeMeshPathForMatch,
   resolveMeshCandidates,
   resolveMeshResourceBlob,
+  resolveVisualMaterial,
   type OriginData,
 } from "i-love-urdf/browser";

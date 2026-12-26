@@ -94,7 +94,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "fflate-usd-viewer": "npm:fflate@0.8.3",
-    "i-love-urdf": "^1.1.0",
+    "i-love-urdf": "https://codeload.github.com/amtellezfernandez/i-love-urdf/tar.gz/638dcaf6316b272062c5115116f2a8425cfe5969",
     "inquirer": "^13.2.0",
     "js-yaml": "^4.1.1",
     "lucide-react": "^0.462.0",
@@ -134,5 +134,10 @@
     "typescript-eslint": "^8.38.0",
     "vite": "^6.0.3",
     "vitest": "^4.0.17"
+  },
+  "overrides": {
+    "i-love-urdf": {
+      "htmlparser2": "^12.0.0"
+    }
   }
 }

@@ -191,6 +191,18 @@ def test_list_repo_contents_ignores_non_string_entry_path_and_sha(monkeypatch) -
     )
 
 
+def test_public_file_uses_raw_bytes_only_for_matching_revision(monkeypatch) -> None:
+    import hashlib
+
+    raw = b"mesh"
+    sha = hashlib.sha1(b"blob 4\0" + raw).hexdigest()
+    monkeypatch.setattr(ilu_repo_source, "resolve_server_github_token", lambda: None)
+    monkeypatch.setattr(ilu_repo_source, "_fetch_url_bytes", lambda url, **kwargs: raw)
+    monkeypatch.setattr(ilu_repo_source, "_run_bridge", lambda *args: {"contentBase64": "b2xk"})
+    assert fetch_file_bytes("test", "raw", "a.stl", sha, "main")[0] == raw
+    assert fetch_file_bytes("test", "raw", "a.stl", "b" * 40, "main")[0] == b"old"
+
+
 def test_blob_cache_is_scoped_to_revision_and_credentials(monkeypatch) -> None:
     calls = []
     token = "first"

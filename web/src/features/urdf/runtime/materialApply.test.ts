@@ -18,7 +18,7 @@ const createTestScene = (urdfXml: string) => {
   const root = new THREE.Object3D();
   const visualObject = new THREE.Object3D() as THREE.Object3D & { urdfNode?: Element };
   visualObject.urdfNode = visualNode;
-  const mesh = new THREE.Mesh(
+  const mesh: THREE.Mesh = new THREE.Mesh(
     new THREE.BoxGeometry(1, 1, 1),
     new THREE.MeshStandardMaterial({ color: "#ffffff" })
   );
@@ -36,6 +36,26 @@ const expectMeshColor = (mesh: THREE.Mesh, expected: [number, number, number]) =
 };
 
 describe("applyUrdfVisualMaterials", () => {
+  it("keeps the distinct embedded materials of an unresolved Collada visual", () => {
+    const { root, mesh } = createTestScene(`<robot name="demo"><link name="base">
+      <visual><geometry><mesh filename="pelvis.dae"/></geometry>
+        <material name="ID2"/><material name="ID4"/></visual>
+    </link></robot>`);
+    const original = [new THREE.MeshPhongMaterial({ color: 0x000000 }), new THREE.MeshPhongMaterial({ color: 0xcccccc })];
+    mesh.material = original;
+    applyUrdfVisualMaterials(root);
+    expect(mesh.material).toBe(original);
+  });
+
+  it("applies an explicit URDF color and opacity over an untextured mesh", () => {
+    const { root, mesh } = createTestScene(`<robot name="demo"><link name="base">
+      <visual><geometry><mesh filename="body.dae"/></geometry><material name="paint"/></visual>
+    </link><material name="paint"><color rgba="0.1  0.2 0.3 0.4"/></material></robot>`);
+    applyUrdfVisualMaterials(root);
+    expectMeshColor(mesh, [0.1, 0.2, 0.3]);
+    expect(mesh.material).toMatchObject({ opacity: 0.4, transparent: true, depthWrite: false });
+  });
+
   it("preserves embedded maps when a textured visual also has a URDF color", () => {
     const { root, mesh } = createTestScene(`
       <robot><link name="arm"><visual>
@@ -46,7 +66,7 @@ describe("applyUrdfVisualMaterials", () => {
     const map = new THREE.Texture();
     mesh.material = new THREE.MeshStandardMaterial({ map });
     applyUrdfVisualMaterials(root);
-    expect(mesh.material.map).toBe(map);
+    expect(mesh.material).toMatchObject({ map });
   });
 
   it("resolves named robot-level materials referenced from visual nodes", () => {
