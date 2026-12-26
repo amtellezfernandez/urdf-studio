@@ -87,6 +87,8 @@ third_party/genie_sim/
 
 # Generated viewer npm assets (copied during install/build)
 /web/public/usd-viewer/vendor/materialx/npm/
+/web/public/mujoco/modules/mujoco/
+/web/public/mujoco/modules/mujoco.tmp-*/
 /web/public/mujoco/modules/three/
 /web/public/usd-viewer/vendor/three/
 /web/public/usd-viewer/vendor/fflate/

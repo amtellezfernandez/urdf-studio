@@ -166,7 +166,7 @@ const RightSidebarPanelBase = ({
     );
   }
 
-  if (nativeRobotSource?.format === "USD") {
+  if (nativeRobotSource) {
     return (
       <NativeRobotSidebar
         source={nativeRobotSource}

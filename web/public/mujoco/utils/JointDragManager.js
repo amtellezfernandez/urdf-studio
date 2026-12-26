@@ -415,7 +415,10 @@ export class JointDragManager {
       qpos[addr] += change;
 
       // Apply joint limits based on MuJoCo model (if available)
-      if (this.model.jnt_limited && this.model.jnt_limited[jointInfo.jointId]) {
+      const accessor = this.model.jnt(jointInfo.jointId);
+      const limited = accessor.limited;
+      accessor.delete();
+      if (limited) {
         const lowerLimit = this.model.jnt_range
           ? this.model.jnt_range[jointInfo.jointId * 2]
           : -Math.PI;

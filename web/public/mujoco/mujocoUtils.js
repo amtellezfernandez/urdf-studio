@@ -1,58 +1,35 @@
 import { resolveMjcfDependencies } from "./resolveMjcfDependencies.js";
 import * as THREE from "three";
 
-function mjcfErrorMessage(mujoco, error) {
-  if (error?.name !== "mjXError" || !error.excPtr) return String(error);
-  const bytes = mujoco.HEAPU8.subarray(error.excPtr, error.excPtr + 1024);
-  return new TextDecoder().decode(bytes).split("\0")[0];
-}
-
-/** Loads a scene for MuJoCo
- * @param {mujoco} mujoco This is a reference to the mujoco namespace object
- * @param {string} filename This is the name of the .xml file in the /working/ directory of the MuJoCo/Emscripten Virtual File System
- * @param {MujocoSimulator} parent The three.js Scene Object to add the MuJoCo model elements to
- */
-export async function loadSceneFromURL(mujoco, filename, parent) {
-  // Free the old simulation.
-  if (parent.simulation != null) {
-    parent.simulation.free();
-    parent.model = null;
-    parent.state = null;
-    parent.simulation = null;
-  }
-
-  // Load in the state from XML.
-  const xmlVfsPath = "/working/" + filename;
+export async function loadSceneFromURL(mujoco, filename, parent, files) {
+  parent.simulation?.free();
+  parent.simulation = parent.model = parent.state = null;
+  const vfs = new mujoco.MjVFS();
   try {
-    const exists = mujoco.FS.analyzePath(xmlVfsPath).exists;
-    if (!exists) {
-      throw new Error(`XML not found in VFS: ${xmlVfsPath}`);
-    }
-    // Sanity: ensure non-empty and looks like XML
-    const xmlText = mujoco.FS.readFile(xmlVfsPath, { encoding: "utf8" });
-    if (!xmlText || !String(xmlText).includes("<mujoco")) {
-      throw new Error(
-        `XML appears invalid or empty at ${xmlVfsPath} (length=${
-          xmlText?.length ?? 0
-        })`
-      );
-    }
-    parent.model = mujoco.Model.load_from_xml(xmlVfsPath);
-  } catch (err) {
-    throw new Error(`Failed to compile MJCF at ${xmlVfsPath}: ${mjcfErrorMessage(mujoco, err)}`);
+    for (const { path, buffer } of files) vfs.addBuffer(path, new Uint8Array(buffer));
+    parent.model = mujoco.MjModel.from_xml_path(filename, vfs);
+  } finally {
+    vfs.delete();
   }
-  parent.state = new mujoco.State(parent.model);
-  parent.simulation = new mujoco.Simulation(parent.model, parent.state);
-
-  let model = parent.model;
-  let state = parent.state;
-  let simulation = parent.simulation;
-
-  // Decode the null-terminated string names.
-  let textDecoder = new TextDecoder("utf-8");
-  let names_array = new Uint8Array(model.names);
-  let fullString = textDecoder.decode(model.names);
-  let names = fullString.split(textDecoder.decode(new ArrayBuffer(1)));
+  const model = parent.model;
+  const state = parent.state = new mujoco.MjData(model);
+  const simulation = parent.simulation = {
+    get qpos() { return state.qpos; },
+    get ctrl() { return state.ctrl; },
+    get qfrc_applied() { return state.qfrc_applied; },
+    get xpos() { return state.xpos; },
+    get xquat() { return state.xquat; },
+    get light_xpos() { return state.light_xpos; },
+    get light_xdir() { return state.light_xdir; },
+    forward: () => mujoco.mj_forward(model, state),
+    step: () => mujoco.mj_step(model, state),
+    resetData: () => mujoco.mj_resetData(model, state),
+    applyForce: (x, y, z, tx, ty, tz, px, py, pz, body) =>
+      mujoco.mj_applyFT(model, state, [x, y, z], [tx, ty, tz], [px, py, pz], body, state.qfrc_applied),
+    free() { state.delete(); model.delete(); },
+  };
+  simulation.forward();
+  const bodyName = id => !model.names[model.name_bodyadr[id]] ? `body_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY.value, id) || `body_${id}`;
 
   // Create the root object.
   let mujocoRoot = new THREE.Group();
@@ -90,14 +67,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
     if (!(b in bodies)) {
       bodies[b] = new THREE.Group();
 
-      let start_idx = model.name_bodyadr[b];
-      let end_idx = start_idx;
-      while (end_idx < names_array.length && names_array[end_idx] !== 0) {
-        end_idx++;
-      }
-      let name_buffer = names_array.subarray(start_idx, end_idx);
-      bodies[b].name = textDecoder.decode(name_buffer);
-
+      bodies[b].name = bodyName(b);
       bodies[b].bodyID = b;
       bodies[b].has_custom_mesh = false;
     }
@@ -128,7 +98,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
       if (!(meshID in meshes)) {
         geometry = new THREE.BufferGeometry(); // TODO: Populate the Buffer Geometry with Generic Mesh Data
 
-        let vertex_buffer = model.mesh_vert.subarray(
+        let vertex_buffer = model.mesh_vert.slice(
           model.mesh_vertadr[meshID] * 3,
           (model.mesh_vertadr[meshID] + model.mesh_vertnum[meshID]) * 3
         );
@@ -139,7 +109,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
           vertex_buffer[v + 2] = -temp;
         }
 
-        let normal_buffer = model.mesh_normal.subarray(
+        let normal_buffer = model.mesh_normal.slice(
           model.mesh_vertadr[meshID] * 3,
           (model.mesh_vertadr[meshID] + model.mesh_vertnum[meshID]) * 3
         );
@@ -166,7 +136,8 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
           "normal",
           new THREE.BufferAttribute(normal_buffer, 3)
         );
-        geometry.setAttribute("uv", new THREE.BufferAttribute(uv_buffer, 2));
+        if (model.mesh_texcoordadr[meshID] >= 0) geometry.setAttribute("uv", new THREE.BufferAttribute(uv_buffer, 2));
+        geometry.userData.mjcfMesh = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_MESH.value, meshID) || meshID;
         geometry.setIndex(Array.from(triangle_buffer));
         meshes[meshID] = geometry;
       } else {
@@ -194,20 +165,21 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
         model.mat_rgba[matId * 4 + 3],
       ];
 
-      // Construct Texture from model.tex_rgb
+      // Construct Texture from model.tex_data
       texture = undefined;
-      let texId = model.mat_texid[matId];
+      let texId = model.mat_texid[matId * mujoco.mjtTextureRole.mjNTEXROLE.value + mujoco.mjtTextureRole.mjTEXROLE_RGB.value];
       if (texId != -1) {
         let width = model.tex_width[texId];
         let height = model.tex_height[texId];
-        let offset = model.tex_adr[texId];
-        let rgbArray = model.tex_rgb;
+        let offset = Number(model.tex_adr[texId]);
+        let rgbArray = model.tex_data;
+        const channels = model.tex_nchannel[texId];
         let rgbaArray = new Uint8Array(width * height * 4);
         for (let p = 0; p < width * height; p++) {
-          rgbaArray[p * 4 + 0] = rgbArray[offset + (p * 3 + 0)];
-          rgbaArray[p * 4 + 1] = rgbArray[offset + (p * 3 + 1)];
-          rgbaArray[p * 4 + 2] = rgbArray[offset + (p * 3 + 2)];
-          rgbaArray[p * 4 + 3] = 1.0;
+          rgbaArray[p * 4 + 0] = rgbArray[offset + (p * channels + 0)];
+          rgbaArray[p * 4 + 1] = rgbArray[offset + (p * channels + 1)];
+          rgbaArray[p * 4 + 2] = rgbArray[offset + (p * channels + 2)];
+          rgbaArray[p * 4 + 3] = channels === 4 ? rgbArray[offset + p * channels + 3] : 255;
         }
         texture = new THREE.DataTexture(
           rgbaArray,
@@ -297,7 +269,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
   // Parse lights.
   for (let l = 0; l < model.nlight; l++) {
     let light = new THREE.SpotLight();
-    if (model.light_directional[l]) {
+    if (model.light_type[l] === mujoco.mjtLightType.mjLIGHT_DIRECTIONAL.value) {
       light = new THREE.DirectionalLight();
     } else {
       light = new THREE.SpotLight();
@@ -327,12 +299,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
     // Ensure a THREE.Group exists for every body index before attaching
     if (!bodies[b]) {
       bodies[b] = new THREE.Group();
-      // Derive a sensible default name if not present
-      try {
-        bodies[b].name = names[b + 1] || `body_${b}`;
-      } catch {
-        bodies[b].name = `body_${b}`;
-      }
+      bodies[b].name = bodyName(b);
       bodies[b].bodyID = b;
       bodies[b].has_custom_mesh = false;
     }
@@ -347,124 +314,12 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
   return [model, state, simulation, bodies, lights];
 }
 
-/** Ensure a specific public MJCF XML path and its dependencies are present in MuJoCo's VFS.
- * Fetches only what's needed on-demand (no prefetch of entire folders).
- * - Supports recursive <include file="..."/>
- * - Fetches assets referenced via <asset> elements (e.g., <mesh file=...>, <texture file=...>)
- */
-export async function stageMjcfSceneToVfs(mujoco, path, options = {}) {
-
-  async function ensureDir(fullPath) {
-    const parts = fullPath.split("/");
-    let acc = "";
-    for (let i = 0; i < parts.length - 1; i++) {
-      acc += (i === 0 ? "" : "/") + parts[i];
-      if (!mujoco.FS.analyzePath(acc).exists) mujoco.FS.mkdir(acc);
-    }
-  }
-
-  async function writeBinary(fullPath, data) {
-    await ensureDir(fullPath);
-    mujoco.FS.writeFile(fullPath, new Uint8Array(await data.arrayBuffer()));
-  }
-
-  async function writeText(fullPath, text) {
-    await ensureDir(fullPath);
-    mujoco.FS.writeFile(fullPath, text);
-  }
-
-
-
-  // Write uploaded scene files (if provided)
-  // options: { files?: { path: string, buffer: ArrayBuffer|Uint8Array|Blob|string }[], xml?: { fileName: string, content: string } }
-  if (Array.isArray(options.files) && options.files.length > 0) {
-    for (const entry of options.files) {
-      if (!entry?.path) continue;
-      const relPath = entry.path.startsWith("/")
-        ? entry.path.slice(1)
-        : entry.path;
-      const vfsPath = "/working/" + relPath;
-      await ensureDir(vfsPath);
-
-      const lower = relPath.toLowerCase();
-      const isBinary = [
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".bmp",
-        ".gif",
-        ".tga",
-        ".dds",
-        ".ktx",
-        ".ktx2",
-        ".hdr",
-        ".exr",
-        ".obj",
-        ".stl",
-        ".ply",
-        ".glb",
-        ".gltf",
-        ".skn",
-        ".bin",
-      ].some((ext) => lower.endsWith(ext));
-
-      const buf = entry.buffer;
-      if (buf instanceof Uint8Array) {
-        mujoco.FS.writeFile(vfsPath, buf);
-      } else if (buf instanceof ArrayBuffer) {
-        mujoco.FS.writeFile(vfsPath, new Uint8Array(buf));
-      } else if (typeof Blob !== "undefined" && buf instanceof Blob) {
-        mujoco.FS.writeFile(vfsPath, new Uint8Array(await buf.arrayBuffer()));
-      } else if (typeof buf === "string" && !isBinary) {
-        mujoco.FS.writeFile(vfsPath, buf);
-      } else if (buf != null) {
-        // Fallback: try to coerce to bytes if possible
-        try {
-          const maybeBytes = new Uint8Array(buf);
-          mujoco.FS.writeFile(vfsPath, maybeBytes);
-        } catch {
-          // Last resort: write empty to at least create the file
-          mujoco.FS.writeFile(vfsPath, new Uint8Array());
-        }
-      } else {
-        // No buffer provided; create empty file placeholder
-        mujoco.FS.writeFile(vfsPath, new Uint8Array());
-      }
-    }
-  }
-
-  if (options.xml?.fileName && options.xml?.content != null) {
-    const rel = options.xml.fileName.startsWith("/")
-      ? options.xml.fileName.slice(1)
-      : options.xml.fileName;
-    await ensureDir("/working/" + rel);
-    mujoco.FS.writeFile("/working/" + rel, options.xml.content);
-  }
-
-  // Determine root XML to stage
-  let rootRel = (path || "").replace(/^\/+/, "");
-  if (!rootRel) {
-    if (options.xml?.fileName) {
-      rootRel = options.xml.fileName.replace(/^\/+/, "");
-    } else if (Array.isArray(options.files)) {
-      const xmlEntry = options.files.find((f) =>
-        (f?.path || "").toLowerCase().endsWith(".xml")
-      );
-      if (xmlEntry?.path) rootRel = xmlEntry.path.replace(/^\/+/, "");
-    }
-  }
-  if (!rootRel) {
-    throw new Error("stageMjcfSceneToVfs: No root XML provided or detected");
-  }
-
-  await resolveMjcfDependencies(
-    rootRel,
-    path => mujoco.FS.readFile("/working/" + path, { encoding: "utf8" }),
-    path => mujoco.FS.analyzePath("/working/" + path).exists
+export async function stageMjcfSceneToVfs(path, files) {
+  const entries = new Map(files.map(file => [file.path, file.buffer]));
+  await resolveMjcfDependencies(path,
+    key => entries.has(key) ? new TextDecoder().decode(entries.get(key)) : null,
+    key => entries.has(key)
   );
-
-  // Return the normalized root so callers can use it with loadSceneFromURL
-  return rootRel;
 }
 
 /** Access the vector at index, swizzle for three.js, and apply to the target THREE.Vector3

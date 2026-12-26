@@ -2,6 +2,15 @@
 // SHA-256 covers sorted relative paths and file content, not filesystem metadata.
 export const VIEWER_ASSETS = [
   {
+    dependency: "@mujoco/mujoco",
+    packageName: "@mujoco/mujoco",
+    version: "3.12.0",
+    destination: "web/public/mujoco/modules/mujoco",
+    copies: [[".", "."]],
+    required: ["mujoco.js", "mujoco.wasm"],
+    treeSha256: "ea201833b7f6daf966a09d53accaee644ec2f4aa3b5ea5786b59e14d7608b15a",
+  },
+  {
     dependency: "three-mujoco-viewer",
     packageName: "three",
     version: "0.150.1",

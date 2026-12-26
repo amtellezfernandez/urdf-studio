@@ -15,6 +15,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
     const response = await route.fetch();
     const body = (await response.text()).replace("let viewer = new Mujoco();", `
       let viewer = new Mujoco();
+      window.viewer = viewer;
       window.rendered = new Set();
       const render = viewer.renderer.renderBufferDirect;
       viewer.renderer.renderBufferDirect = function(camera, scene, geometry, ...args) {
@@ -39,4 +40,25 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
     throw error;
   });
   await expect.poll(() => frame.locator("canvas").evaluate(() => { return window.rendered.size; }), { timeout: 30000 }).toBe(22);
+  await expect(page.getByRole("button", { name: /joints \(14\)/i })).toBeVisible({ timeout: 30000 });
+  const shoulder = page.getByText("left_shoulder_pitch_joint", { exact: true }).first();
+  await shoulder.click();
+  const slider = page.getByRole("slider", { name: "Move left_shoulder_pitch_joint" });
+  const pose = () => frame.locator("canvas").evaluate(() => {
+    const { model, state, bodies } = window.viewer;
+    const elbow = window.viewer.structure.joints.find(j => j.name === "left_elbow_joint");
+    const id = Number(elbow.path.split("/")[1]);
+    return {
+      shoulder: state.qpos[model.jnt_qposadr[0]],
+      position: bodies[model.jnt_bodyid[id]].position.toArray(),
+      angle: state.qpos[model.jnt_qposadr[id]],
+    };
+  });
+  const before = await pose();
+  await slider.press("ArrowRight");
+  await expect.poll(async () => (await pose()).position).not.toEqual(before.position);
+  const after = await pose();
+  console.log("Elbow", before, after);
+  expect(after.shoulder).not.toBe(before.shoulder);
+  expect(after.angle).toBe(before.angle);
 });

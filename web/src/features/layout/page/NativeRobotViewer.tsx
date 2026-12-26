@@ -55,11 +55,10 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         setAxisNotice(adapter.warning || `Axis ${source} → ${target}`);
         if (adapter.warning) console.warn(adapter.warning);
       }
-      if (event.data?.type === "USD_STRUCTURE") {
+      if (event.data?.type === "USD_STRUCTURE" || event.data?.type === "MJCF_STRUCTURE") {
         setStructure(event.data.structure as NativeRobotStructure);
         if (source.jointValues) setJointValues(source.jointValues);
       }
-      if (event.data?.staticPreview) setAxisNotice("Static preview · Simulation unavailable for this MJCF version");
       if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") onLoaded?.();
       if (event.data?.type === "ERROR") setError(String(event.data.error));
     };
@@ -73,16 +72,16 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   }, [ready, selectedPath, source.format]);
 
   useEffect(() => {
-    if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
+    if (!ready || !frameRef.current?.contentWindow) return;
     frameRef.current.contentWindow.postMessage(
-      { type: "USD_SET_HIDDEN_PRIMS", paths: Array.from(hiddenPaths) },
+      { type: source.format === "USD" ? "USD_SET_HIDDEN_PRIMS" : "MJCF_SET_HIDDEN", paths: Array.from(hiddenPaths) },
       "*"
     );
   }, [hiddenPaths, ready, source.format]);
 
   useEffect(() => {
-    if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
-    frameRef.current.contentWindow.postMessage({ type: "USD_SET_JOINT_VALUES", values: jointValues }, "*");
+    if (!ready || !frameRef.current?.contentWindow) return;
+    frameRef.current.contentWindow.postMessage({ type: `${source.format}_SET_JOINT_VALUES`, values: jointValues }, "*");
   }, [jointValues, ready, source.format]);
 
   useEffect(() => {
@@ -141,7 +140,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
           {source.format} scene failed to load: {error}
         </div>
       ) : null}
-      {axisNotice ? (
+      {axisNotice && source.format === "USD" ? (
         <div className="pointer-events-none absolute right-3 top-3 rounded-md border border-border/50 bg-background/85 px-2 py-1 text-[10px] text-muted-foreground shadow-sm backdrop-blur-sm">
           {axisNotice}
         </div>

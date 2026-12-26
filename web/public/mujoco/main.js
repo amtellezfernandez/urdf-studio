@@ -1,4 +1,4 @@
-import { showStaticPreview } from "./staticPreview.js";
+
 import * as THREE from "three";
 
 import {
@@ -14,14 +14,10 @@ import { DragStateManager } from "./utils/DragStateManager.js";
 import { JointDragManager } from "./utils/JointDragManager.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-import load_mujoco from "./wasm/mujoco_wasm.js";
+import load_mujoco from "./modules/mujoco/mujoco.js";
 
 // Load the MuJoCo Module
 const mujoco = await load_mujoco();
-
-// Set up Emscripten's Virtual File System (no prefetch)
-mujoco.FS.mkdir("/working");
-mujoco.FS.mount(mujoco.MEMFS, { root: "." }, "/working");
 
 export class Mujoco {
   constructor() {
@@ -311,7 +307,7 @@ export class Mujoco {
 
     if (!this.params["paused"]) {
       // If not paused, simulate the physics
-      let timestep = this.model.getOptions().timestep;
+      let timestep = this.model.opt.timestep;
       if (timeMS - this.mujoco_time > 35.0) {
         this.mujoco_time = timeMS;
       }
@@ -402,6 +398,33 @@ export class Mujoco {
 }
 
 let viewer = new Mujoco();
+function describeModel(model) {
+  const name = (type, id) => mujoco.mj_id2name(model, type, id) || `body_${id}`;
+  const links = Array.from({ length: model.nbody }, (_, id) => ({
+    path: `body/${id}`, name: !model.names[model.name_bodyadr[id]] ? `body_${id}` : name(mujoco.mjtObj.mjOBJ_BODY.value, id),
+    parentPath: id ? `body/${model.body_parentid[id]}` : null, group: "Bodies", typeName: "Body",
+  }));
+  const joints = [];
+  for (let id = 0; id < model.njnt; id++) {
+    const type = model.jnt_type[id];
+    if (type !== 2 && type !== 3) continue;
+    const body = links[model.jnt_bodyid[id]];
+    const joint = {
+      path: `joint/${id}`, name: !model.names[model.name_jntadr[id]] ? `joint_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT.value, id),
+      parentPath: body.parentPath, body1Path: body.path, group: "Joints", typeName: "Joint",
+      jointType: type === 3 ? "revolute" : "prismatic",
+    };
+    const accessor = model.jnt(id);
+    const limited = accessor.limited;
+    accessor.delete();
+    if (limited) {
+      joint.lowerLimit = model.jnt_range[id * 2];
+      joint.upperLimit = model.jnt_range[id * 2 + 1];
+    }
+    joints.push(joint);
+  }
+  return { joints, links, hierarchy: links };
+}
 // Signal readiness to the parent so it can send initial scene messages safely
 window.parent.postMessage({ type: "IFRAME_READY" }, "*");
 
@@ -411,6 +434,28 @@ window.addEventListener("message", async (event) => {
 
   try {
     switch (event.data.type) {
+      case "MJCF_SET_JOINT_VALUES": {
+        if (!viewer.structure) break;
+        for (const joint of viewer.structure.joints) {
+          const value = event.data.values[joint.path];
+          if (!Number.isFinite(value)) continue;
+          const id = Number(joint.path.split("/")[1]);
+          viewer.state.qpos[viewer.model.jnt_qposadr[id]] = Math.min(
+            joint.upperLimit ?? Infinity, Math.max(joint.lowerLimit ?? -Infinity, value)
+          );
+        }
+        viewer.simulation.forward();
+        break;
+      }
+      case "MJCF_SET_HIDDEN": {
+        if (!viewer.structure) break;
+        const hidden = new Set(event.data.paths);
+        for (const [id, body] of Object.entries(viewer.bodies)) body.visible = !hidden.has(`body/${id}`);
+        for (const joint of viewer.structure.joints) {
+          if (hidden.has(joint.path)) viewer.bodies[joint.body1Path.split("/")[1]].visible = false;
+        }
+        break;
+      }
       case "RESET_POSE":
         if (viewer?.simulation) {
           viewer.simulation.resetData();
@@ -430,28 +475,18 @@ window.addEventListener("message", async (event) => {
         }
         break;
       case "LOAD_SCENE":
+        viewer.structure = null;
         removeAllMujocoRoots(viewer);
         // Stage provided scene content (xml/files) only; no public fetching
-        const normalizedRoot = await stageMjcfSceneToVfs(
-          mujoco,
-          event.data.root,
-          {
-            files: event.data.files || [],
-            xml: event.data.xml || null,
-          }
-        );
-        const staticPreview = await showStaticPreview(viewer, normalizedRoot, event.data.files);
-        if (staticPreview) {
-          window.parent.postMessage({ type: "SCENE_LOADED", staticPreview: true }, "*");
-          break;
-        }
+        const normalizedRoot = event.data.root;
+        await stageMjcfSceneToVfs(normalizedRoot, event.data.files);
         [
           viewer.model,
           viewer.state,
           viewer.simulation,
           viewer.bodies,
           viewer.lights,
-        ] = await loadSceneFromURL(mujoco, normalizedRoot, viewer);
+        ] = await loadSceneFromURL(mujoco, normalizedRoot, viewer, event.data.files);
 
         // Update joint drag manager with the new model and simulation
         viewer.jointDragManager.simulation = viewer.simulation;
@@ -466,6 +501,8 @@ window.addEventListener("message", async (event) => {
           viewer.updateDragMode();
         }
 
+        viewer.structure = describeModel(viewer.model);
+        window.parent.postMessage({ type: "MJCF_STRUCTURE", structure: viewer.structure }, "*");
         window.parent.postMessage(
           { type: "SCENE_LOADED", sceneName: normalizedRoot },
           "*"

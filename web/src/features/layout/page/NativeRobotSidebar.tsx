@@ -157,12 +157,12 @@ export const NativeRobotSidebar = ({
               <div className="mt-1 max-h-[22rem] overflow-y-auto minimal-scrollbar">
                 {!structure ? (
                   <div className="p-2 text-[10px] text-muted-foreground">
-                    Inspecting USD structure…
+                    Inspecting {source.format} structure…
                   </div>
                 ) : null}
                 {structure && items.length === 0 ? (
                   <div className="p-2 text-[10px] text-muted-foreground">
-                    No native USD {tab} found.
+                    No native {source.format} {tab} found.
                   </div>
                 ) : null}
                 {(groupMode === "all" ? [["All", items] as const] : groups).map(
@@ -249,7 +249,7 @@ export const NativeRobotSidebar = ({
                   onChange={(event) => setJointValue(selectedJoint.path, Number(event.target.value))}
                 />
                 <div className="mt-1 truncate text-[9px] text-muted-foreground" title={selectedJoint.path}>
-                  {selectedJoint.body1Path ?? "USD child body not identified"}
+                  {selectedJoint.body1Path ?? "Child body not identified"}
                 </div>
               </div>
             ) : null}
