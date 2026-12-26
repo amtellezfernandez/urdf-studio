@@ -138,6 +138,12 @@ describe("findURDFCandidates", () => {
 });
 
 describe("parseGitHubUrl", () => {
+  it("preserves the branch and file path for pinned robot URLs", () => {
+    expect(parseGitHubUrl("https://github.com/acme/robots/blob/main/arm/robot.urdf")).toEqual({
+      owner: "acme", repo: "robots", branch: "main", path: "arm/robot.urdf",
+    });
+  });
+
   it("parses branch and subpath from tree URLs", () => {
     expect(
       parseGitHubUrl("https://github.com/ros-industrial/universal_robot/tree/main/ur_description/urdf")

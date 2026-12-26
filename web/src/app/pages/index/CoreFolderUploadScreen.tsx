@@ -88,6 +88,10 @@ export const CoreFolderUploadScreen = ({
     lastLocalFolder,
     loadedRobotName,
     loadStagedRobot,
+    pasteUrl,
+    repository,
+    scanError,
+    selectRepositoryRobot,
     recentRobotSources,
     removeRecentRobotSource,
     robotSourceDropActive,
@@ -208,8 +212,12 @@ export const CoreFolderUploadScreen = ({
             type="text"
             placeholder="owner/repository, GitHub or Hugging Face URL, or robot file URL"
             value={urlSource}
+            onPaste={(event) => {
+              const value = event.clipboardData.getData("text");
+              if (pasteUrl(value)) event.preventDefault();
+            }}
             onChange={(event) => setUrlSource(event.target.value)}
-            disabled={isLoadingUrl}
+            disabled={isLoadingSetup}
             className="min-w-0 flex-1 bg-background/80"
           />
           <Button
@@ -226,6 +234,22 @@ export const CoreFolderUploadScreen = ({
             Load
           </Button>
         </div>
+        {isLoadingUrl && <p role="status" className="mt-2 text-xs">Scanning repository…</p>}
+        {scanError && <p role="alert" className="mt-2 text-xs text-red-400">{scanError}</p>}
+        {repository && (
+          <label className="mt-2 block text-xs">
+            Robot files ({repository.paths.length})
+            <select
+              className="mt-1 block w-full min-w-0 rounded border border-border bg-background p-2"
+              value={stagedRobot?.path ?? ""}
+              onChange={event => selectRepositoryRobot(event.target.value)}
+              disabled={isLoadingSetup}
+            >
+              <option value="" disabled>Choose a robot</option>
+              {repository.paths.map(path => <option key={path} value={path}>{path}</option>)}
+            </select>
+          </label>
+        )}
         {isHuggingFaceOpenUsdUrl(urlSource) ? (
           <p className="text-[11px] text-[#ff63d5]">
             Detected: OpenUSD robot · the pinned Hugging Face revision will be preserved
@@ -248,7 +272,7 @@ export const CoreFolderUploadScreen = ({
             </span>
           </div>
         </div>
-      ) : (
+      ) : repository || isLoadingUrl || scanError ? null : (
         <RecentLinkPanel
           title="Recent Robot Sources"
           emptyLabel="No recent robot sources yet."

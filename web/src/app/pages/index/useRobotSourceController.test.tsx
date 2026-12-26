@@ -9,6 +9,7 @@ import {
 } from "@/app/pages/index/coreFolderUploadScreenState";
 import type { SourceEntryActions } from "@/app/pages/index/sourceEntryTypes";
 import { useRobotSourceController } from "@/app/pages/index/useRobotSourceController";
+import * as github from "@/features/urdf/github/iluGitHubImport";
 
 const { toastErrorMock, toastSuccessMock } = vi.hoisted(() => ({
   toastErrorMock: vi.fn(),
@@ -113,6 +114,26 @@ const renderRobotSourceController = async ({
 };
 
 describe("useRobotSourceController", () => {
+  it("ignores an older repository scan after the user pastes a new source", async () => {
+    const harness = await renderRobotSourceController();
+    let finish!: (paths: string[]) => void;
+    const scan = vi.spyOn(github, "discoverGitHubRobots")
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(["new.urdf"]);
+    try {
+      await act(async () => {
+        harness.getHook().pasteUrl("acme/old");
+        harness.getHook().pasteUrl("acme/new");
+        await flushAsyncWork();
+        finish(["old.urdf"]);
+      });
+      expect(harness.getHook().stagedRobot?.label).toBe("new.urdf");
+    } finally {
+      scan.mockRestore();
+      await harness.unmount();
+    }
+  });
+
   beforeEach(() => {
     (
       globalThis as typeof globalThis & {

@@ -8,6 +8,7 @@ import {
 import {
   buildIluGitHubCandidateFileList,
   fetchIluGitHubRepoFiles,
+  isRobotFilePath,
 } from "@/features/urdf/github/iluGitHubImport";
 import { fetchGitHubFilesAsFileObjects } from "@/features/urdf/github/githubRepo";
 import {
@@ -59,22 +60,19 @@ export const useIndexSourceLoaders = ({
           throw new Error("Enter a valid GitHub repository URL.");
         }
 
+        const pinnedPath = repoInfo.path && isRobotFilePath(repoInfo.path)
+          ? repoInfo.path : undefined;
         const sourceInfo = {
           owner: repoInfo.owner,
           repo: repoInfo.repo,
-          path: repoInfo.path,
+          path: pinnedPath ? undefined : repoInfo.path,
           branch: repoInfo.branch,
         };
         const files = await fetchIluGitHubRepoFiles(sourceInfo, token);
-        const requestedNativePath = assetPath?.trim() || urdfPath?.trim() ||
-          (repoInfo.path && /\.(mjcf|xml|usd|usda|usdc|usdz)$/i.test(repoInfo.path) ? repoInfo.path : "");
-        const nativeCandidates = files.filter((file) => file.type === "file" &&
-          /\.(mjcf|xml|usd|usda|usdc|usdz)$/i.test(file.path));
-        const nativePrimary = requestedNativePath
-          ? nativeCandidates.find((file) => file.path === requestedNativePath) ||
-            files.find((file) => file.path === requestedNativePath && file.type === "file")
-          : nativeCandidates.find((file) => /\.(usd|usda|usdc|usdz)$/i.test(file.path)) ||
-            nativeCandidates.find((file) => /\.(mjcf|xml)$/i.test(file.path));
+        const requestedPath = assetPath?.trim() || urdfPath?.trim() || pinnedPath;
+        const nativePrimary = requestedPath && /\.(mjcf|xml|usd|usda|usdc|usdz)$/i.test(requestedPath)
+          ? files.find((file) => file.type === "file" && file.path === requestedPath)
+          : undefined;
         if (nativePrimary) {
           const format: NativeRobotFormat = /\.(usd|usda|usdc|usdz)$/i.test(nativePrimary.path) ? "USD" : "MJCF";
           const parent = nativePrimary.path.includes("/")
@@ -93,12 +91,9 @@ export const useIndexSourceLoaders = ({
           toast.success(`Loaded ${nativePrimary.path} from GitHub`);
           return;
         }
-        const candidates = findURDFCandidates(files);
-        const requestedPath = urdfPath?.trim() ||
-          (repoInfo.path && /\.(urdf|xacro)$/i.test(repoInfo.path) ? repoInfo.path : "");
         const candidatePath = requestedPath
           ? resolveRepositoryXacroTargetPath(files, requestedPath)
-          : candidates[0]?.path;
+          : findURDFCandidates(files)[0]?.path;
 
         if (!candidatePath) {
           throw new Error("No URDF or Xacro file was found in that repository.");

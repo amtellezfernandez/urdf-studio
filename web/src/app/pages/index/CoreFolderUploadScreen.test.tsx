@@ -7,6 +7,7 @@ import { CoreFolderUploadScreen } from "@/app/pages/index/CoreFolderUploadScreen
 import type { SourceEntryActions } from "@/app/pages/index/sourceEntryTypes";
 import { GPUModeProvider } from "@/shared/hooks/use-gpu-mode";
 import { useCameraStore } from "@/shared/store/useCameraStore";
+import * as github from "@/features/urdf/github/githubRepo";
 
 const { toastErrorMock, toastSuccessMock } = vi.hoisted(() => ({
   toastErrorMock: vi.fn(),
@@ -119,6 +120,40 @@ const renderCoreFolderUploadScreen = async (): Promise<RenderedScreen> => {
 };
 
 describe("CoreFolderUploadScreen", () => {
+  it("lists robot files on paste and loads only the selected GitHub path", async () => {
+    const screen = await renderCoreFolderUploadScreen();
+    const paths = ["a/robot.urdf", "b/robot.urdf", "b/package.xml", "b/leg.xacro", "b/robot.xml"];
+    const scan = vi.spyOn(github, "fetchRepoContents").mockResolvedValue(paths.map(path => ({
+      path, name: path.split("/").pop()!, type: "file", download_url: null,
+    })));
+    const input = screen.container.querySelector<HTMLInputElement>('input[placeholder^="owner/repository"]')!;
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    const repoUrl = "https://github.com/acme/robots";
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => repoUrl } });
+    try {
+      await act(async () => {
+        input.dispatchEvent(paste);
+        await flushAsyncWork();
+      });
+      const select = screen.container.querySelector("select")!;
+      expect(Array.from(select.options, option => option.value)).toEqual(["", paths[0], paths[1], paths[4]]);
+      expect(getButtonByText(screen.container, "Load Setup").disabled).toBe(true);
+      expect(screen.actions.onGitHubSelected).not.toHaveBeenCalled();
+      await act(async () => {
+        select.value = paths[1];
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => {
+        clickButton(getButtonByText(screen.container, "Load Setup"));
+        await flushAsyncWork();
+      });
+      expect(screen.actions.onGitHubSelected).toHaveBeenCalledWith({ repoUrl, urdfPath: paths[1] });
+    } finally {
+      scan.mockRestore();
+      await screen.unmount();
+    }
+  });
+
   const originalCreateObjectUrl = URL.createObjectURL;
 
   beforeEach(() => {

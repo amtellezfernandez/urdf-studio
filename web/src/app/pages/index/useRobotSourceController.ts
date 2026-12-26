@@ -14,11 +14,14 @@ import {
   writeStoredString,
   type RecentRobotSource,
 } from "@/app/pages/index/coreFolderUploadScreenState";
+import { discoverGitHubRobots } from "@/features/urdf/github/iluGitHubImport";
+import { readUnknownErrorMessage } from "@/shared/lib/errorMessages";
 import type { SourceEntryActions } from "@/app/pages/index/sourceEntryTypes";
 import type { NativeRobotFormat } from "@/features/layout/page/NativeRobotViewer";
 
 type StagedRobotSource = {
   label: string;
+  path?: string;
   kind: "local" | "github" | "url";
   load: () => Promise<void>;
 };
@@ -81,6 +84,9 @@ export const useRobotSourceController = ({
   shouldPreserveCameras,
 }: UseRobotSourceControllerParams) => {
   const stagedRobotRef = useRef<StagedRobotSource | null>(null);
+  const scanRevision = useRef(0);
+  const [repository, setRepository] = useState<{ url: string; paths: string[] } | null>(null);
+  const [scanError, setScanError] = useState("");
   const [githubUrl, setGithubUrl] = useState("");
   const [githubUrdfPath, setGithubUrdfPath] = useState("");
   const [urlSource, setUrlSource] = useState("");
@@ -97,6 +103,10 @@ export const useRobotSourceController = ({
   );
 
   const stageRobot = useCallback((source: StagedRobotSource): void => {
+    scanRevision.current += 1;
+    setIsLoadingUrl(false);
+    setScanError("");
+    if (source.kind !== "github") setRepository(null);
     stagedRobotRef.current = source;
     setStagedRobot(source);
     setLoadedRobotName(null);
@@ -170,6 +180,7 @@ export const useRobotSourceController = ({
       stageRobot({
         label,
         kind: "github",
+        path: urdfPath,
         load: async () => {
           setIsLoadingGithub(true);
           try {
@@ -189,6 +200,28 @@ export const useRobotSourceController = ({
     [onGitHubSelected, rememberRecentRobotSource, stageRobot]
   );
 
+  const scanRepository = useCallback(async (url: string) => {
+    const revision = ++scanRevision.current;
+    setRepository(null);
+    setScanError("");
+    setStagedRobot(null);
+    stagedRobotRef.current = null;
+    setLoadedRobotName(null);
+    setIsLoadingUrl(true);
+    try {
+      const paths = await discoverGitHubRobots(url);
+      if (revision !== scanRevision.current) return;
+      if (paths.length === 1) stageGithubRobotSource(url, paths[0]);
+      else setRepository({ url, paths });
+    } catch (error) {
+      if (revision === scanRevision.current) {
+        setScanError(readUnknownErrorMessage(error, "Could not scan this GitHub repository."));
+      }
+    } finally {
+      if (revision === scanRevision.current) setIsLoadingUrl(false);
+    }
+  }, [stageGithubRobotSource]);
+
   const stageGithubRobot = useCallback(
     (event?: FormEvent<HTMLFormElement>): void => {
       event?.preventDefault();
@@ -197,28 +230,27 @@ export const useRobotSourceController = ({
         toast.error("Paste a GitHub repository link first.");
         return;
       }
-      stageGithubRobotSource(repoUrl, githubUrdfPath.trim());
+      if (githubUrdfPath.trim()) stageGithubRobotSource(repoUrl, githubUrdfPath.trim());
+      else void scanRepository(repoUrl);
     },
-    [githubUrl, githubUrdfPath, stageGithubRobotSource]
+    [githubUrl, githubUrdfPath, stageGithubRobotSource, scanRepository]
   );
 
   const stageUrlRobotSource = useCallback(
     (url: string): void => {
       const normalizedUrl = normalizeRemoteSourceUrl(url);
       const githubRepositoryUrl = normalizeGitHubRepositoryInput(normalizedUrl);
-      const label = deriveSourceLabel(normalizedUrl, githubRepositoryUrl ? "GitHub robot" : "Remote robot");
+      if (githubRepositoryUrl) {
+        void scanRepository(githubRepositoryUrl);
+        return;
+      }
+      const label = deriveSourceLabel(normalizedUrl, "Remote robot");
       stageRobot({
         label,
-        kind: githubRepositoryUrl ? "github" : "url",
+        kind: "url",
         load: async () => {
           setIsLoadingUrl(true);
           try {
-            if (githubRepositoryUrl) {
-              await onGitHubSelected({ repoUrl: githubRepositoryUrl });
-              setLoadedRobotName(label);
-              rememberRecentRobotSource({ kind: "github", repoUrl: githubRepositoryUrl });
-              return;
-            }
             const isOpenUsd = (() => {
               try {
                 const parsed = new URL(normalizedUrl);
@@ -246,7 +278,7 @@ export const useRobotSourceController = ({
         },
       });
     },
-    [onGitHubSelected, onOpenUsdSelected, onUrlSelected, rememberRecentRobotSource, stageRobot]
+    [scanRepository, onOpenUsdSelected, onUrlSelected, rememberRecentRobotSource, stageRobot]
   );
 
   const stageUrlRobot = useCallback(
@@ -269,15 +301,17 @@ export const useRobotSourceController = ({
       );
       if (!source) return;
       if (source.kind === "github") {
+        setRepository(null);
         setGithubUrl(source.repoUrl);
         setGithubUrdfPath(source.urdfPath ?? "");
-        stageGithubRobotSource(source.repoUrl, source.urdfPath ?? "");
+        if (source.urdfPath) stageGithubRobotSource(source.repoUrl, source.urdfPath);
+        else void scanRepository(source.repoUrl);
         return;
       }
       setUrlSource(source.url);
       stageUrlRobotSource(source.url);
     },
-    [recentRobotSources, stageGithubRobotSource, stageUrlRobotSource]
+    [recentRobotSources, scanRepository, stageGithubRobotSource, stageUrlRobotSource]
   );
 
   const removeRecentRobotSource = useCallback((sourceKey: string): void => {
@@ -322,7 +356,29 @@ export const useRobotSourceController = ({
     setGithubUrl,
     setGithubUrdfPath,
     setRobotSourceDropActive,
-    setUrlSource,
+    repository,
+    scanError,
+    selectRepositoryRobot: (path: string) => {
+      if (repository && repository.paths.includes(path)) stageGithubRobotSource(repository.url, path);
+    },
+    setUrlSource: (value: string) => {
+      setUrlSource(value);
+      scanRevision.current += 1;
+      setRepository(null);
+      setScanError("");
+      setIsLoadingUrl(false);
+      if (stagedRobotRef.current?.kind === "github") {
+        stagedRobotRef.current = null;
+        setStagedRobot(null);
+      }
+    },
+    pasteUrl: (value: string) => {
+      const url = normalizeGitHubRepositoryInput(normalizeRemoteSourceUrl(value));
+      if (!url) return false;
+      setUrlSource(value);
+      void scanRepository(url);
+      return true;
+    },
     stageGithubRobot,
     stageLocalRobotFiles,
     stageRecentRobotSource,

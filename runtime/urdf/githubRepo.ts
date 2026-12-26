@@ -666,7 +666,7 @@ export function parseGitHubUrl(url: string): GitHubRepoInfo | null {
     // Check if there's a tree path
     let branch: string | undefined;
     let path: string | undefined;
-    if (pathParts.length > 2 && pathParts[2] === "tree") {
+    if (pathParts.length > 3 && (pathParts[2] === "tree" || pathParts[2] === "blob")) {
       branch = decodeGitHubUrlSegment(pathParts[3]);
       if (pathParts.length > 4) {
         path = pathParts.slice(4).map(decodeGitHubUrlSegment).join("/");
