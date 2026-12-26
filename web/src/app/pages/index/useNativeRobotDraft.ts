@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
+import { clearDraft, readDraft, storeDraft } from "@/app/pages/index/robotDraftStorage";
 import { toast } from "sonner";
 import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
 import type { MeshFiles } from "@/shared/types/feature";
@@ -12,8 +13,6 @@ export type ConvertedUrdf = {
 };
 
 const NATIVE_DRAFT_STORAGE = {
-  databaseName: "urdfstudio-native-drafts",
-  storeName: "latest",
   draftKey: "source",
   poseKey: "urdfstudio-native-draft-pose",
 } as const;
@@ -30,44 +29,7 @@ type StoredNativeDraft = {
   savedAt: string;
 };
 
-const openDatabase = (): Promise<IDBDatabase | null> => {
-  if (typeof indexedDB === "undefined") return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const request = indexedDB.open(NATIVE_DRAFT_STORAGE.databaseName, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(NATIVE_DRAFT_STORAGE.storeName);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => resolve(null);
-  });
-};
-
-const readDraft = async (): Promise<StoredNativeDraft | null> => {
-  const database = await openDatabase();
-  if (!database) return null;
-  const draft = await new Promise<StoredNativeDraft | null>((resolve) => {
-    const request = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readonly").objectStore(NATIVE_DRAFT_STORAGE.storeName).get(NATIVE_DRAFT_STORAGE.draftKey);
-    request.onsuccess = () => resolve(request.result ?? null);
-    request.onerror = () => resolve(null);
-  });
-  database.close();
-  return draft;
-};
-
-const storeDraft = async (draft: StoredNativeDraft): Promise<void> => {
-  const database = await openDatabase();
-  if (!database) throw new Error("Browser storage is unavailable.");
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readwrite");
-      transaction.objectStore(NATIVE_DRAFT_STORAGE.storeName).put(draft, NATIVE_DRAFT_STORAGE.draftKey);
-      transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } finally {
-    database.close();
-  }
-};
-
-export const saveConvertedUrdf = (source: ConvertedUrdf) => storeDraft({
+export const saveConvertedUrdf = (source: ConvertedUrdf) => storeDraft(NATIVE_DRAFT_STORAGE.draftKey, {
   format: "URDF",
   primaryPath: source.filename,
   label: source.filename,
@@ -89,7 +51,7 @@ const writeDraft = async (source: NativeRobotSource, draftId: string): Promise<v
     draftId,
     savedAt: new Date().toISOString(),
   };
-  await storeDraft(draft);
+  await storeDraft(NATIVE_DRAFT_STORAGE.draftKey, draft);
 };
 
 const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
@@ -104,18 +66,6 @@ const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
     return file;
   }),
 });
-
-const clearDraft = async (): Promise<void> => {
-  const database = await openDatabase();
-  if (!database) return;
-  await new Promise<void>((resolve) => {
-    const transaction = database.transaction(NATIVE_DRAFT_STORAGE.storeName, "readwrite");
-    transaction.objectStore(NATIVE_DRAFT_STORAGE.storeName).delete(NATIVE_DRAFT_STORAGE.draftKey);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => resolve();
-  });
-  database.close();
-};
 
 type UseNativeRobotDraftParams = {
   onRecoverUrdf: (source: ConvertedUrdf) => void;
@@ -138,7 +88,7 @@ export const useNativeRobotDraft = ({
   useEffect(() => {
     if (hasEnteredWorkspace || nativeRobotSource || promptShownRef.current) return;
     promptShownRef.current = true;
-    void readDraft().then((draft) => {
+    void readDraft<StoredNativeDraft>(NATIVE_DRAFT_STORAGE.draftKey).then((draft) => {
       if (!draft || hasEnteredWorkspace) return;
       setRecoveryDraft(draft);
     });
@@ -192,7 +142,7 @@ export const useNativeRobotDraft = ({
 
   const discardNativeRobotDraft = useCallback(() => {
     setRecoveryDraft(null);
-    void clearDraft();
+    void clearDraft(NATIVE_DRAFT_STORAGE.draftKey).catch(() => toast.error("Could not discard the saved draft."));
   }, []);
 
   return {

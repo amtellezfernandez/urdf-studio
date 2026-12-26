@@ -1,4 +1,5 @@
 import { saveConvertedUrdf, useNativeRobotDraft, type ConvertedUrdf } from "@/app/pages/index/useNativeRobotDraft";
+import { useLocalUrdfDraft } from "@/app/pages/index/useLocalUrdfDraft";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { base64ToBlob } from "@/shared/lib/blobEncoding";
 import { useJointStore } from "@/shared/store/useJointStore";
@@ -312,6 +313,18 @@ const Index = () => {
   const [scenariosDialogOpen, setScenariosDialogOpen] = useState(false);
   const [waypointRecorderOpen, setWaypointRecorderOpen] = useState(false);
   const hasEnteredWorkspace = hasLoadedFiles || hasWorldOnlyContent;
+  const { recovery: localDraftRecovery, save: saveLocalDraft } = useLocalUrdfDraft({
+    enabled: hasLoadedFiles && !convertedWorkspace.current && !nativeRobotSource && !thumbnailMode && !DEMO_MODE,
+    hasEnteredWorkspace,
+    content: vizUrdfContent,
+    filename: activeUrdfPath?.split("/").pop() || urdfFile?.name.replace(/^viz-/, ""),
+    activePath: activeUrdfPath ?? undefined,
+    basePath: urdfBasePath,
+    meshFiles,
+    packageRoots,
+    urdfDocuments,
+    loadUrdfText,
+  });
   const {
     discardNativeRobotDraft,
     recoverNativeRobot,
@@ -551,22 +564,24 @@ const Index = () => {
     [savedVizUrdfContent, vizUrdfContent],
   );
   const saveWorkspace = useCallback(async (content: string) => {
-    if (convertedWorkspace.current && urdfFile) {
-      try {
+    try {
+      if (convertedWorkspace.current && urdfFile) {
         await saveConvertedUrdf({
           filename: activeUrdfPath || urdfFile.name,
           urdf: content,
           meshFiles,
           jointValues: pendingPose.current ?? useJointStore.getState().jointValues,
         });
-      } catch {
-        toast.error("Could not save this URDF and its meshes in browser storage.");
-        return;
+      } else {
+        await saveLocalDraft(content);
       }
+    } catch {
+      toast.error("Could not save this URDF and its meshes in browser storage.");
+      return;
     }
     setSavedVizUrdfContent(content);
     toast.success("Changes saved");
-  }, [activeUrdfPath, meshFiles, setSavedVizUrdfContent, urdfFile]);
+  }, [activeUrdfPath, meshFiles, saveLocalDraft, setSavedVizUrdfContent, urdfFile]);
   const handleSave = useCallback(() => {
     if (!vizUrdfContent) {
       toast.error("No URDF content to save");
@@ -1909,6 +1924,7 @@ const Index = () => {
       thumbnailMode={thumbnailMode}
       thumbnailViewerProps={thumbnailViewerProps}
       urdfContentVersion={urdfContentVersion}
+      localDraftRecovery={localDraftRecovery}
       nativeDraftRecovery={
         nativeRecoveryDraft
           ? {

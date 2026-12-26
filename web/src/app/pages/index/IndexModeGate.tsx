@@ -21,6 +21,7 @@ type IndexModeGateProps = {
   urdfContentVersion: number;
   FolderUploadScreen: React.ComponentType<SourceEntryActions>;
   nativeDraftRecovery?: SourceEntryActions["nativeDraftRecovery"];
+  localDraftRecovery?: SourceEntryActions["localDraftRecovery"];
 };
 
 const LoadingScreenFrame = () => (
@@ -46,6 +47,7 @@ export const IndexModeGate = ({
   urdfContentVersion,
   FolderUploadScreen,
   nativeDraftRecovery,
+  localDraftRecovery,
 }: IndexModeGateProps) => {
   if (!hasLoadedFiles) {
     if (isAttachingIluSession || demoMode) {
@@ -56,6 +58,7 @@ export const IndexModeGate = ({
       <Suspense fallback={<LoadingScreenFrame />}>
         <FolderUploadScreen
           nativeDraftRecovery={nativeDraftRecovery}
+          localDraftRecovery={localDraftRecovery}
           onFolderSelected={loadFilesFromFolderWithFreshCameras}
           onGitHubSelected={onLoadGitHubSource}
           onUrlSelected={onLoadUrlSource}

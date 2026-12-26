@@ -13,6 +13,7 @@ export type SourceEntryWorldLayoutImportOptions = {
 };
 
 export type SourceEntryActions = {
+  localDraftRecovery?: SourceEntryActions["nativeDraftRecovery"];
   nativeDraftRecovery?: {
     label: string;
     format: NativeRobotFormat | "URDF";

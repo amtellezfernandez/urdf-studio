@@ -56,6 +56,7 @@ const isHuggingFaceOpenUsdUrl = (value: string): boolean => {
 
 export const CoreFolderUploadScreen = ({
   nativeDraftRecovery,
+  localDraftRecovery,
   onFolderSelected,
   onGitHubSelected,
   onUrlSelected,
@@ -259,7 +260,7 @@ export const CoreFolderUploadScreen = ({
           onClearLocal={clearLastLocalFolder}
         />
       )}
-      {nativeDraftRecovery ? (
+      {nativeDraftRecovery || localDraftRecovery ? (
         <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/[0.06] p-2.5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-foreground">Previous work available</p>
@@ -273,21 +274,21 @@ export const CoreFolderUploadScreen = ({
               {showRecovery ? "Hide" : "Review"}
             </Button>
           </div>
-          {showRecovery ? (
-            <div className="flex items-center justify-between gap-2 text-xs">
+          {showRecovery && [localDraftRecovery, nativeDraftRecovery].map(draft => draft && (
+            <div key={draft === localDraftRecovery ? "local" : "native"} className="flex items-center justify-between gap-2 text-xs">
               <span className="min-w-0 truncate text-muted-foreground">
-                {nativeDraftRecovery.format} · {nativeDraftRecovery.label}
+                {draft.format} · {draft.label}
               </span>
               <span className="flex shrink-0 gap-1">
-                <Button type="button" size="sm" onClick={nativeDraftRecovery.onRecover}>
+                <Button type="button" size="sm" onClick={draft.onRecover}>
                   Recover
                 </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={nativeDraftRecovery.onDiscard}>
+                <Button type="button" size="sm" variant="ghost" onClick={draft.onDiscard}>
                   Discard
                 </Button>
               </span>
             </div>
-          ) : null}
+          ))}
         </div>
       ) : null}
     </SourcePanel>
