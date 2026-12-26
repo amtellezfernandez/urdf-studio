@@ -13,7 +13,7 @@ def clamp_angle_fields(scene, depsgraph):
             continue
         if not control.get("urdf_studio_bounded_rotation") or control.rotation_mode != "XYZ":
             continue
-        position = control.get("Angle", control.get("joint_position"))
+        position = 0 if control.get("urdf_studio_absolute_rotation") else control.get("Angle", control.get("joint_position"))
         if not isinstance(position, (int, float)):
             continue
         angle = control.rotation_euler.z

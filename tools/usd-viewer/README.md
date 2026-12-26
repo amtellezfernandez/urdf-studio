@@ -61,8 +61,8 @@ To also test Blender, set `URDF_STUDIO_BLENDER_PATH` before starting the backend
 and `BLENDER_PATH` for the test. The test opens both the GLB and the downloaded
 Blender rig, checks the seven link poses and colors, and moves all six joints.
 It verifies that the elbow follows the shoulder while retaining its local angle.
-With scripts disabled, select a joint and use **Object Properties → Custom
-Properties → Angle**. Blender clamps this field to the absolute URDF range.
-Rotation Z adds a relative offset. Reset it to zero before entering an absolute
-angle. The link always stops at the limit. **Open in Blender with angle limits**
-also clamps Rotation Z using Studio's launch handler.
+With scripts disabled, select a joint and use **Rotate** around local Z or
+enter an absolute angle in **Transform → Rotation Z**. The read-only **Custom
+Properties → Angle** shows the actual joint angle after either edit. Both the
+readout and the link stop at the URDF limits. **Open in Blender with angle
+limits** also clamps the Rotation Z input using Studio's launch handler.

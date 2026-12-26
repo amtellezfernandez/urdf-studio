@@ -251,7 +251,8 @@ def check_rig(path, joints, mimics):
         bpy.context.view_layer.update()
         for name, mimic in mimics.items():
             source = mimic["joint"]
-            expected = getattr(objects[source], channel(source)).z * mimic["multiplier"]
+            travel = getattr(objects[source], channel(source)).z - baseline[source]
+            expected = travel * mimic["multiplier"]
             np.testing.assert_allclose(getattr(objects[name], channel(name)).z, expected, atol=1e-6)
             assert objects[name].animation_data.drivers[0].is_valid
         for name, (_, child, kind, _, _, _) in joints.items():
@@ -265,7 +266,9 @@ def check_rig(path, joints, mimics):
 
     objects = controls()
     assert set(objects) == set(joints)
+    baseline = {name: getattr(obj, channel(name)).z for name, obj in objects.items()}
     active = bpy.context.view_layer.objects.active
+    active_name = active["joint_name"]
     assert active["joint_name"] not in mimics and active.select_get()
     assert bpy.context.scene.transform_orientation_slots[0].type == "LOCAL"
     assert all(image.packed_file for image in bpy.data.images if image.source == "FILE")
@@ -274,12 +277,12 @@ def check_rig(path, joints, mimics):
         basis = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
         local = initial[parent].inverted() @ initial[child]
         np.testing.assert_allclose(basis.T @ np.array(local) @ basis, frame, atol=1e-6)
-    move(objects, 0.01, use_move_tool=True)
+    move(objects, baseline[active_name] + 0.01, use_move_tool=True)
     saved = str(path.with_name("edited.blend"))
     bpy.ops.wm.save_as_mainfile(filepath=saved)
     bpy.ops.wm.open_mainfile(filepath=saved, use_scripts=False)
-    move(controls(), -0.005)
-    move(controls(), 0)
+    move(controls(), baseline[active_name] - 0.005)
+    move(controls(), baseline[active_name])
     for name, matrix in initial.items():
         np.testing.assert_allclose(bpy.context.scene.objects[name].matrix_world, matrix, atol=1e-6)
     print("Mimic drivers survived reopening the Blender file")
@@ -298,7 +301,7 @@ def check_limits(urdf, joints):
         control = objects[name]
         limit = joint.find("limit")
         assert control.lock_rotation[:] == (True, True, False)
-        assert control.rotation_euler.z == 0
+        np.testing.assert_allclose(control.rotation_euler.z, value, atol=1e-6)
         ui = control.id_properties_ui("Angle").as_dict()
         assert ui["subtype"] == "ANGLE"
         np.testing.assert_allclose(control["Angle"], value, atol=1e-6)
@@ -310,28 +313,28 @@ def check_limits(urdf, joints):
             assert ui["min" if key == "lower" else "max"] == bound
             travel = bound - value
             target = pivot @ Matrix.Rotation(travel, 4, "Z") @ pivot.inverted() @ initial
-            control["Angle"] = bound
-            control.update_tag()
+            control.rotation_euler.z = bound
             bpy.context.view_layer.update()
+            np.testing.assert_allclose(control["Angle"], bound, atol=1e-6)
             np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} Angle")
-            control["Angle"] = value
-            control.update_tag()
-            control.rotation_euler.z = travel + direction * 0.25
+            control.rotation_euler.z = bound + direction * 0.25
             bpy.context.view_layer.update()
+            np.testing.assert_allclose(control["Angle"], bound, atol=1e-6)
             if "--live-limits" in sys.argv:
-                np.testing.assert_allclose(control.rotation_euler.z, travel, atol=1e-6, err_msg=f"{name} field")
+                np.testing.assert_allclose(control.rotation_euler.z, bound, atol=1e-6, err_msg=f"{name} field")
             np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} {key}")
-            control.rotation_euler.z = travel - direction * 0.05
+            control.rotation_euler.z = bound - direction * 0.05
             bpy.context.view_layer.update()
             bpy.ops.object.select_all(action="DESELECT")
             control.select_set(True)
             bpy.context.view_layer.objects.active = control
             bpy.ops.transform.rotate(value=-direction * 0.1, orient_axis="Z", orient_type="LOCAL")
             bpy.context.view_layer.update()
+            np.testing.assert_allclose(control["Angle"], bound, atol=1e-6)
             if "--live-limits" in sys.argv:
-                np.testing.assert_allclose(control.rotation_euler.z, travel, atol=1e-6, err_msg=f"{name} Rotate")
+                np.testing.assert_allclose(control.rotation_euler.z, bound, atol=1e-6, err_msg=f"{name} Rotate")
             np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=f"{name} {key} tool")
-            control.rotation_euler.z = 0
+            control.rotation_euler.z = value
             bpy.context.view_layer.update()
         np.testing.assert_allclose(objects[child].matrix_world, initial, atol=1e-5)
         print(f"{name}: verified stops at {limit.get('lower')} and {limit.get('upper')} rad")
@@ -374,6 +377,8 @@ def check_motion(joints, follow, *, use_rotate_tool=False):
             control.matrix_basis = original @ turn
         bpy.context.view_layer.update()
         motion = pivot @ turn @ pivot.inverted()
+        if use_rotate_tool and "Angle" in control:
+            np.testing.assert_allclose(control["Angle"], value + step, atol=1e-6, err_msg=name)
         for obj, initial in before.items():
             target = motion @ initial if obj in local or obj == control else initial
             np.testing.assert_allclose(obj.matrix_world, target, atol=1e-5, rtol=0, err_msg=obj.name)
@@ -385,7 +390,20 @@ def check_motion(joints, follow, *, use_rotate_tool=False):
             distance = (follower.matrix_world.translation - before[follower].translation).length
             assert distance > 0.01
             print(f"{name} moved {follow[1]} {distance:.4f} m with unchanged local pose")
-        control.matrix_basis = original
+        if use_rotate_tool and "Angle" in control:
+            # Enter an absolute value immediately after Rotate, without resetting.
+            entered = value + step / 2
+            control.rotation_euler.z = entered
+            bpy.context.view_layer.update()
+            np.testing.assert_allclose(control["Angle"], entered, atol=1e-6, err_msg=name)
+            target = pivot @ Matrix.Rotation(step / 2, 4, "Z") @ pivot.inverted() @ before[objects[child]]
+            np.testing.assert_allclose(objects[child].matrix_world, target, atol=1e-5, err_msg=name)
+            control.rotation_euler.z = value
+            bpy.context.view_layer.update()
+            np.testing.assert_allclose(control["Angle"], value, atol=1e-6, err_msg=name)
+            np.testing.assert_allclose(objects[child].matrix_world, before[objects[child]], atol=1e-5)
+        else:
+            control.matrix_basis = original
         bpy.context.view_layer.update()
     print(f"Moved {len(controls)} independent joints in Blender")
 
@@ -428,7 +446,7 @@ if __name__ == "__main__":
 
             assert not bpy.app.autoexec_fail
             assert not any(block.use_module for block in bpy.data.texts)
-            print("Checking native Angle fields with scripts disabled")
+            print("Checking absolute Rotation Z and Angle readouts with scripts disabled")
         check_appearance(None, expected)
         check_limits(expected["urdf"], joints)
         check_motion(joints, expected.get("follow"), use_rotate_tool=True)

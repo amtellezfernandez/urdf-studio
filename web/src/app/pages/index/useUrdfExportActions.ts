@@ -113,7 +113,7 @@ export const useUrdfExportActions = ({
       downloadBlobDocument(await response.blob(), name.replace(/\.urdf$/, action === "blend" ? ".blend" : ".glb"));
       toast.success(action === "blend" ? "Exported Blender rig" : "Exported GLB", {
         description: action === "blend"
-          ? "For joint limits, select a joint and use Object Properties → Custom Properties → Angle."
+          ? "Edit Rotation Z. Custom Properties → Angle shows the joint angle within its limits."
           : undefined,
       });
     } catch (error) {
