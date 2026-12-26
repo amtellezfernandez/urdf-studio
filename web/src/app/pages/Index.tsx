@@ -317,6 +317,8 @@ const Index = () => {
     enabled: hasLoadedFiles && !convertedWorkspace.current && !nativeRobotSource && !thumbnailMode && !DEMO_MODE,
     hasEnteredWorkspace,
     content: vizUrdfContent,
+    loadRevision: urdfLoadRevision,
+    onRecoverPose: (values) => { pendingPose.current = values; },
     filename: activeUrdfPath?.split("/").pop() || urdfFile?.name.replace(/^viz-/, ""),
     activePath: activeUrdfPath ?? undefined,
     basePath: urdfBasePath,
