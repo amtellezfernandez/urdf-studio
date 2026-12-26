@@ -1,5 +1,12 @@
 import * as THREE from "three";
 
+export function jointHistoryCommand(event) {
+  if (event.defaultPrevented || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+  const key = event.key.toLowerCase();
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+  if (key === "y") return "redo";
+}
+
 // Measure from the initial press so the result is independent of pointer event frequency.
 export function jointDragValue(start, clientY, height, wheelOffset = 0) {
   const { lower, upper, angle, y } = start;

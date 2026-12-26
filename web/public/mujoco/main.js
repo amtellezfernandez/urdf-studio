@@ -1,5 +1,5 @@
 
-import { configureStudioViewport, jointDragValue } from "../studioViewport.js";
+import { configureStudioViewport, jointDragValue, jointHistoryCommand } from "../studioViewport.js";
 import * as THREE from "three";
 
 import {
@@ -106,11 +106,10 @@ export class Mujoco {
     this.selectedBody = null;
     const canvas = this.renderer.domElement;
     window.addEventListener("keydown", event => {
-      const key = event.key.toLowerCase();
-      if (!event.repeat && !event.altKey && (event.ctrlKey || event.metaKey) &&
-          (key === "z" || key === "y") && !this.press && this.params.paused) {
+      const command = jointHistoryCommand(event);
+      if (command && !this.press && this.params.paused) {
         event.preventDefault();
-        const type = key === "y" || event.shiftKey ? "MJCF_REDO_DRAG" : "MJCF_UNDO_DRAG";
+        const type = command === "redo" ? "MJCF_REDO_DRAG" : "MJCF_UNDO_DRAG";
         window.parent.postMessage({ type }, window.location.origin);
       }
     });

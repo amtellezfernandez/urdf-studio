@@ -1641,7 +1641,7 @@ export const Viewer3D = ({
     (state) => state.replaceObjectsBySource,
   );
   const selectedObjectId = useObjectStore((state) => state.selectedObjectId);
-  const { record: recordJointDrag } = useJointDragUndo(robot, (name, before, after) => {
+  const { record: recordJointDrag } = useJointDragUndo(robot, useJointStore, (name, before, after) => {
     const joint = robot?.joints[name];
     if (!robot || !joint || readOnlyMode || isPlaying || isDraggingJoint || selectedObjectId ||
         useJointStore.getState().jointValues[name] !== after) return false;

@@ -35,7 +35,7 @@ import { JOINT_TYPES, AXIS_PRESETS } from "@/shared/constants/jointConstants";
 import { DEG_TO_RAD, RAD_TO_DEG } from "@/shared/lib/angleConversions";
 import { resolveJointValueRange } from "@/features/layout/jointValueRange";
 import { getJointValueColor } from "@/features/layout/jointValueColor";
-import { JOINT_CONTROL_PARAMS } from "@/features/layout/jointControlParams";
+import { jointDisplayStep, JOINT_CONTROL_PARAMS } from "@/features/layout/jointControlParams";
 import { LimitAttributeStatusBadge } from "@/features/layout/jointLimitDebug";
 import {
   getLimitAttributeInputTitle,
@@ -203,9 +203,7 @@ export const JointControl = ({
   const currentType = jointInfo?.type || JOINT_CONTROL_PARAMS.defaultJointType;
   const linear = currentType === "prismatic";
   const angleUnit = linear ? "rad" : preferredUnit;
-  const displayStep = linear ? 0.001 : angleUnit === "deg"
-    ? JOINT_CONTROL_PARAMS.valueInput.degStep
-    : JOINT_CONTROL_PARAMS.valueInput.radStep;
+  const displayStep = jointDisplayStep(linear, angleUnit);
   const isFixedJoint = currentType === "fixed";
 
   const needsLimits = jointTypeNeedsLimits(currentType);

@@ -3,7 +3,7 @@ import { CustomSlider } from "@/shared/ui/custom-slider";
 import { NumberInput } from "@/shared/ui/number-input";
 import { DEG_TO_RAD, RAD_TO_DEG } from "@/shared/lib/angleConversions";
 import type { JointLimitInfo } from "@/shared/lib/urdfBrowser";
-import { JOINT_CONTROL_PARAMS } from "@/features/layout/jointControlParams";
+import { jointDisplayStep } from "@/features/layout/jointControlParams";
 import { clampJointValue } from "@/features/layout/jointValueInteraction";
 import type { JointValueRange } from "@/features/layout/jointValueRange";
 
@@ -25,9 +25,7 @@ export function JointValueRow({
   const angleUnit = linear ? "rad" : preferredUnit;
   const unit = linear ? "m" : angleUnit;
   const isFixedJoint = currentType === "fixed";
-  const displayStep = linear ? 0.001 : angleUnit === "deg"
-    ? JOINT_CONTROL_PARAMS.valueInput.degStep
-    : JOINT_CONTROL_PARAMS.valueInput.radStep;
+  const displayStep = jointDisplayStep(linear, angleUnit);
   const clampValue = (next: number) => clampJointValue(next, clampLower ?? -Infinity, clampUpper ?? Infinity);
   return (
     <BlenderPropertyRow label={linear ? "Pos" : "Angle"} labelWidth="w-12">

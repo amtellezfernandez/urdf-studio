@@ -40,7 +40,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
   const viewerValues = useRef<Record<string, number> | null>(null);
-  const { record, apply } = useJointDragUndo(source.format === "MJCF" ? source : null, (path, target, expected) => {
+  const { record, apply } = useJointDragUndo(source.format === "MJCF" ? source : null, useNativeRobotStructureStore, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
     if (state.jointValues[path] !== expected || !state.structure?.joints.some(joint => joint.path === path)) return false;
     state.setJointValue(path, target);

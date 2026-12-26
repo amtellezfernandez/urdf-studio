@@ -25,3 +25,9 @@ export const JOINT_CONTROL_PARAMS = {
     degStep: 1,
   },
 } as const;
+
+export function jointDisplayStep(linear: boolean, angleUnit: "rad" | "deg") {
+  if (linear) return 0.001;
+  const { degStep, radStep } = JOINT_CONTROL_PARAMS.valueInput;
+  return angleUnit === "deg" ? degStep : radStep;
+}

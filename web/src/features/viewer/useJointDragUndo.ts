@@ -1,18 +1,28 @@
 import { useCallback, useEffect, useRef } from "react";
 import { isEditableKeyboardTarget } from "@/features/viewer/viewer3dHelpers";
+import { jointHistoryCommand } from "../../../public/studioViewport.js";
 
+type JointState = { jointValues: Record<string, number> };
 type JointDrag = { joint: string; before: number; after: number };
 
 export function useJointDragUndo(
   source: object | null,
+  store: { subscribe: (listener: (state: JointState, previous: JointState) => void) => () => void },
   restore: (joint: string, target: number, expected: number) => boolean,
 ) {
   const history = useRef<JointDrag[]>([]);
   const cursor = useRef(0);
+  const applying = useRef(false);
   useEffect(() => {
     history.current = [];
     cursor.current = 0;
-  }, [source]);
+    if (!source) return;
+    return store.subscribe((state, previous) => {
+      if (!applying.current && state.jointValues !== previous.jointValues) {
+        history.current.length = cursor.current;
+      }
+    });
+  }, [source, store]);
 
   const record = useCallback((joint: string, before: number, after: number) => {
     if (!Number.isFinite(before) || !Number.isFinite(after) || before === after) return;
@@ -26,7 +36,12 @@ export function useJointDragUndo(
     const drag = history.current[redo ? cursor.current : cursor.current - 1];
     if (!source || !drag) return false;
     const { joint, before, after } = drag;
-    if (!restore(joint, redo ? after : before, redo ? before : after)) return false;
+    applying.current = true;
+    try {
+      if (!restore(joint, redo ? after : before, redo ? before : after)) return false;
+    } finally {
+      applying.current = false;
+    }
     cursor.current += redo ? 1 : -1;
     return true;
   }, [source, restore]);
@@ -34,12 +49,10 @@ export function useJointDragUndo(
   useEffect(() => {
     if (!source) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.altKey ||
-          !(event.ctrlKey || event.metaKey) ||
-          isEditableKeyboardTarget(event.target)) return;
-      const key = event.key.toLowerCase();
-      if (key !== "z" && key !== "y") return;
-      if (apply(key === "y" || event.shiftKey)) event.preventDefault();
+      const command = jointHistoryCommand(event);
+      if (command && !isEditableKeyboardTarget(event.target) && apply(command === "redo")) {
+        event.preventDefault();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
