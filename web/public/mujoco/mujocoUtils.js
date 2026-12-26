@@ -1,4 +1,11 @@
+import { resolveMjcfDependencies } from "./resolveMjcfDependencies.js";
 import * as THREE from "three";
+
+function mjcfErrorMessage(mujoco, error) {
+  if (error?.name !== "mjXError" || !error.excPtr) return String(error);
+  const bytes = mujoco.HEAPU8.subarray(error.excPtr, error.excPtr + 1024);
+  return new TextDecoder().decode(bytes).split("\0")[0];
+}
 
 /** Loads a scene for MuJoCo
  * @param {mujoco} mujoco This is a reference to the mujoco namespace object
@@ -32,9 +39,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
     }
     parent.model = mujoco.Model.load_from_xml(xmlVfsPath);
   } catch (err) {
-    // Re-throw with additional context for easier debugging
-    const contextMsg = `Failed to compile MJCF at ${xmlVfsPath}`;
-    throw new Error(`${contextMsg}: ${String(err)}`);
+    throw new Error(`Failed to compile MJCF at ${xmlVfsPath}: ${mjcfErrorMessage(mujoco, err)}`);
   }
   parent.state = new mujoco.State(parent.model);
   parent.simulation = new mujoco.Simulation(parent.model, parent.state);
@@ -348,7 +353,7 @@ export async function loadSceneFromURL(mujoco, filename, parent) {
  * - Fetches assets referenced via <asset> elements (e.g., <mesh file=...>, <texture file=...>)
  */
 export async function stageMjcfSceneToVfs(mujoco, path, options = {}) {
-  const basePrefix = "../mjcf/";
+
   async function ensureDir(fullPath) {
     const parts = fullPath.split("/");
     let acc = "";
@@ -368,7 +373,7 @@ export async function stageMjcfSceneToVfs(mujoco, path, options = {}) {
     mujoco.FS.writeFile(fullPath, text);
   }
 
-  const visited = new Set();
+
 
   // Write uploaded scene files (if provided)
   // options: { files?: { path: string, buffer: ArrayBuffer|Uint8Array|Blob|string }[], xml?: { fileName: string, content: string } }
@@ -436,122 +441,6 @@ export async function stageMjcfSceneToVfs(mujoco, path, options = {}) {
     mujoco.FS.writeFile("/working/" + rel, options.xml.content);
   }
 
-  async function loadXmlRecursive(relPath) {
-    const vfsPath = "/working/" + relPath;
-    if (visited.has(relPath)) return;
-    visited.add(relPath);
-    if (!mujoco.FS.analyzePath(vfsPath).exists) {
-      throw new Error(`Missing referenced XML in scene: ${relPath}`);
-    }
-
-    // Parse and find dependencies
-    const xmlText = mujoco.FS.readFile(vfsPath, { encoding: "utf8" });
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(xmlText, "application/xml");
-
-    // Resolve <include file="..."/>
-    const includes = Array.from(doc.querySelectorAll("include[file]"));
-    for (const inc of includes) {
-      const file = inc.getAttribute("file");
-      if (!file) continue;
-      const includePath = joinRelative(relPath, file);
-      await loadXmlRecursive(includePath);
-    }
-
-    // Resolve <asset> file references (mesh, texture, hfield, skin)
-    // Respect optional compiler directories: meshdir, texturedir, skindir, hfielddir.
-    const compilerEl = doc.querySelector("compiler");
-    const meshdir = compilerEl?.getAttribute("meshdir") || "assets";
-    const texturedir = compilerEl?.getAttribute("texturedir") || meshdir;
-    const skindir = compilerEl?.getAttribute("skindir") || meshdir;
-    const hfielddir = compilerEl?.getAttribute("hfielddir") || texturedir;
-
-    const dirForTag = (tagName) => {
-      switch (tagName) {
-        case "mesh":
-          return meshdir;
-        case "texture":
-          return texturedir;
-        case "skin":
-          return skindir;
-        case "hfield":
-          return hfielddir;
-        default:
-          return meshdir;
-      }
-    };
-
-    const binaryExts = [
-      ".png",
-      ".jpg",
-      ".jpeg",
-      ".bmp",
-      ".gif",
-      ".tga",
-      ".dds",
-      ".ktx",
-      ".ktx2",
-      ".hdr",
-      ".exr",
-      ".obj",
-      ".stl",
-      ".ply",
-      ".glb",
-      ".gltf",
-      ".skn",
-      ".bin",
-    ];
-
-    const assetSelectors = [
-      "mesh[file]",
-      "texture[file]",
-      "hfield[file]",
-      "skin[file]",
-    ];
-    for (const sel of assetSelectors) {
-      const nodes = Array.from(doc.querySelectorAll(sel));
-      for (const n of nodes) {
-        const file = n.getAttribute("file");
-        if (!file) continue;
-
-        const tag = n.tagName.toLowerCase();
-        const baseDir = dirForTag(tag);
-        const combined = baseDir ? `${baseDir}/${file}` : file;
-        const assetRel = joinRelative(relPath, combined);
-        const fullVfs = "/working/" + assetRel;
-
-        if (!mujoco.FS.analyzePath(fullVfs).exists) {
-          // Require assets to have been provided by caller
-          throw new Error(`Missing referenced asset in scene: ${assetRel}`);
-        }
-      }
-    }
-  }
-
-  // Helper to resolve relative paths based on current XML file location
-  function joinRelative(currentRelPath, relative) {
-    if (
-      relative.startsWith("/") ||
-      relative.startsWith("./") ||
-      relative.startsWith("../")
-    ) {
-      const baseParts = currentRelPath.split("/");
-      baseParts.pop();
-      const relParts = relative.split("/");
-      const stack = baseParts;
-      for (const part of relParts) {
-        if (part === "." || part === "") continue;
-        if (part === "..") stack.pop();
-        else stack.push(part);
-      }
-      return stack.join("/");
-    }
-    // simple same-folder reference
-    const baseParts = currentRelPath.split("/");
-    baseParts.pop();
-    return [...baseParts, relative].join("/");
-  }
-
   // Determine root XML to stage
   let rootRel = (path || "").replace(/^\/+/, "");
   if (!rootRel) {
@@ -568,7 +457,11 @@ export async function stageMjcfSceneToVfs(mujoco, path, options = {}) {
     throw new Error("stageMjcfSceneToVfs: No root XML provided or detected");
   }
 
-  await loadXmlRecursive(rootRel);
+  await resolveMjcfDependencies(
+    rootRel,
+    path => mujoco.FS.readFile("/working/" + path, { encoding: "utf8" }),
+    path => mujoco.FS.analyzePath("/working/" + path).exists
+  );
 
   // Return the normalized root so callers can use it with loadSceneFromURL
   return rootRel;

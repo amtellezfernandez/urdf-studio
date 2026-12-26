@@ -59,6 +59,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         setStructure(event.data.structure as NativeRobotStructure);
         if (source.jointValues) setJointValues(source.jointValues);
       }
+      if (event.data?.staticPreview) setAxisNotice("Static preview · Simulation unavailable for this MJCF version");
       if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") onLoaded?.();
       if (event.data?.type === "ERROR") setError(String(event.data.error));
     };
@@ -140,7 +141,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
           {source.format} scene failed to load: {error}
         </div>
       ) : null}
-      {axisNotice && source.format === "USD" ? (
+      {axisNotice ? (
         <div className="pointer-events-none absolute right-3 top-3 rounded-md border border-border/50 bg-background/85 px-2 py-1 text-[10px] text-muted-foreground shadow-sm backdrop-blur-sm">
           {axisNotice}
         </div>

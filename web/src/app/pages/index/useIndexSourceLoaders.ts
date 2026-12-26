@@ -10,7 +10,7 @@ import {
   fetchIluGitHubRepoFiles,
   isRobotFilePath,
 } from "@/features/urdf/github/iluGitHubImport";
-import { fetchGitHubFilesAsFileObjects } from "@/features/urdf/github/githubRepo";
+import { fetchGitHubFilesAsFileObjects, type GitHubFile } from "@/features/urdf/github/githubRepo";
 import {
   findURDFCandidates,
   parseGitHubUrl,
@@ -23,6 +23,30 @@ import type {
 import type { SourceEntryGitHubParams } from "@/app/pages/index/sourceEntryTypes";
 import type { GitHubSource } from "@/shared/store/useGitHubSourceStore";
 import type { NativeRobotFormat } from "@/features/layout/page/NativeRobotViewer";
+
+export async function fetchMjcfPackage(files: GitHubFile[], primary: GitHubFile, owner: string, repo: string, token?: string) {
+  const index = new Map(files.map(file => [file.path.toLowerCase(), file]));
+  const assets = new Set<GitHubFile>();
+  const xmlFiles: File[] = [];
+  const resolverUrl = new URL(import.meta.env.BASE_URL + "mujoco/resolveMjcfDependencies.js", location.href).href;
+  const { resolveMjcfDependencies } = await import(/* @vite-ignore */ resolverUrl);
+  const download = (targets: GitHubFile[]) => fetchGitHubFilesAsFileObjects(
+    files, owner, repo, token, targets, { requiredPaths: targets.map(file => file.path) }
+  );
+  await resolveMjcfDependencies(primary.path, async (path: string) => {
+    const xml = index.get(path.toLowerCase());
+    if (!xml || xml.type !== "file") return null;
+    const [file] = await download([xml]);
+    xmlFiles.push(file);
+    return file.text();
+  }, (path: string) => {
+    const asset = index.get(path.toLowerCase());
+    if (!asset || asset.type !== "file") return false;
+    assets.add(asset);
+    return true;
+  });
+  return [...xmlFiles, ...await download([...assets])];
+}
 
 type UseIndexSourceLoadersParams = {
   clearCameras: () => void;
@@ -78,7 +102,9 @@ export const useIndexSourceLoaders = ({
           : "";
         const packageFiles = files.filter((file) => file.type === "file" &&
           (!parent || file.path === parent || file.path.startsWith(`${parent}/`)));
-        const fileObjects = await fetchGitHubFilesAsFileObjects(
+        const fileObjects = format === "MJCF"
+          ? await fetchMjcfPackage(files, nativePrimary, repoInfo.owner, repoInfo.repo, token)
+          : await fetchGitHubFilesAsFileObjects(
           files,
           repoInfo.owner,
           repoInfo.repo,

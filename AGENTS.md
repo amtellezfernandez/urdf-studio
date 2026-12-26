@@ -2,6 +2,8 @@
 
 ## Local work
 
+- Before implementing a feature or fix, search Studio, its runtime and viewer code, and the installed i-love-urdf package for existing implementations. Check Git history for removed or bypassed code. Reuse the existing implementation or explain the specific gap before adding new logic.
+
 - Start with `git status -sb` and `git log -1 --oneline`. The development branch is `urdf-studio-main`. Preserve unrelated edits, stashes and worktrees.
 - Run `npm start` from the repository root. Reuse an existing Studio session if the UI at http://127.0.0.1:5173/ and the API at http://127.0.0.1:8000/version respond. The launcher prepares viewer assets and starts both services.
 - Use `npm run typecheck` for TypeScript changes. Run focused tests with `node_modules/.bin/vitest run --config config/vite.config.ts <test-file>` or `.venv/bin/python -m pytest -q <test-file>`.

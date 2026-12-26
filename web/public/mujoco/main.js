@@ -1,3 +1,4 @@
+import { showStaticPreview } from "./staticPreview.js";
 import * as THREE from "three";
 
 import {
@@ -439,6 +440,11 @@ window.addEventListener("message", async (event) => {
             xml: event.data.xml || null,
           }
         );
+        const staticPreview = await showStaticPreview(viewer, normalizedRoot, event.data.files);
+        if (staticPreview) {
+          window.parent.postMessage({ type: "SCENE_LOADED", staticPreview: true }, "*");
+          break;
+        }
         [
           viewer.model,
           viewer.state,
