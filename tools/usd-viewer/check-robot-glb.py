@@ -340,6 +340,57 @@ def check_limits(urdf, joints):
         print(f"{name}: verified stops at {limit.get('lower')} and {limit.get('upper')} rad")
 
 
+def rotate_control(control, step):
+    import bpy
+
+    bpy.ops.object.select_all(action="DESELECT")
+    control.select_set(True)
+    bpy.context.view_layer.objects.active = control
+    # Blender's Rotate operator uses the view-facing sign convention.
+    result = bpy.ops.transform.rotate(value=-step, orient_axis="Z", orient_type="LOCAL")
+    assert result == {"FINISHED"}
+    bpy.context.view_layer.update()
+
+
+def check_saved_angles(path, expected, joints, *, reopen):
+    import bpy
+
+    objects = bpy.context.scene.objects
+    controls = {obj["joint_name"]: obj for obj in objects if "joint_name" in obj}
+    assert len(controls) == 6 and set(controls) == set(joints)
+    assert not bpy.app.autoexec_fail and not any(block.use_module for block in bpy.data.texts)
+    assert not any(fn.__name__ == "clamp_angle_fields" for fn in bpy.app.handlers.depsgraph_update_post)
+    # Keep every edit in place while moving the next joint.
+    targets = {}
+    for i, (name, (_, _, kind, start, _, _)) in enumerate(joints.items(), 1):
+        assert kind == "revolute"
+        control = controls[name]
+        target = (-1) ** i * i * 0.1
+        assert control["lower"] < target < control["upper"]
+        targets[name] = target
+        if not reopen:
+            rotate_control(control, target - start)
+
+    frames, _ = joint_frames(expected["urdf"], targets)
+    links, _ = read_blender()
+    for name, (parent, child, _, angle, frame, _) in frames.items():
+        control = controls[name]
+        np.testing.assert_allclose(control.rotation_euler.z, angle, atol=1e-6, err_msg=name)
+        np.testing.assert_allclose(control["Angle"], angle, atol=1e-6, err_msg=name)
+        local = np.linalg.inv(links[parent]) @ links[child]
+        np.testing.assert_allclose(local, frame, atol=1e-5, rtol=0, err_msg=child)
+        print(f"{name}: Rotation Z and Angle agree at {angle:+.1f} rad")
+
+    if not reopen:
+        bpy.ops.wm.save_as_mainfile(filepath=str(path), check_existing=False)
+    else:
+        # A stale saved value alone could pass. Check that the driver still responds.
+        for name, target in targets.items():
+            rotate_control(controls[name], 0.05)
+            np.testing.assert_allclose(controls[name]["Angle"], target + 0.05, atol=1e-6, err_msg=name)
+        print("All six Angle drivers responded after reopening with scripts disabled")
+
+
 def check_motion(joints, follow, *, use_rotate_tool=False):
     import bpy
     from mathutils import Matrix
@@ -367,15 +418,10 @@ def check_motion(joints, follow, *, use_rotate_tool=False):
             assert not control.lock_rotation[2]
             turn = Matrix.Rotation(step, 4, "Z")
         if use_rotate_tool and kind != "prismatic":
-            bpy.ops.object.select_all(action="DESELECT")
-            control.select_set(True)
-            bpy.context.view_layer.objects.active = control
-            # Blender's Rotate operator uses the view-facing sign convention.
-            result = bpy.ops.transform.rotate(value=-step, orient_axis="Z", orient_type="LOCAL")
-            assert result == {"FINISHED"}
+            rotate_control(control, step)
         else:
             control.matrix_basis = original @ turn
-        bpy.context.view_layer.update()
+            bpy.context.view_layer.update()
         motion = pivot @ turn @ pivot.inverted()
         if use_rotate_tool and "Angle" in control:
             np.testing.assert_allclose(control["Angle"], value + step, atol=1e-6, err_msg=name)
@@ -432,6 +478,9 @@ if __name__ == "__main__":
     joints, mimics = joint_frames(expected["urdf"], expected["positions"])
     if "--rig" in sys.argv:
         check_rig(path, joints, mimics)
+        sys.exit(0)
+    if "--save-angles" in sys.argv or "--reopen-angles" in sys.argv:
+        check_saved_angles(path, expected, joints, reopen="--reopen-angles" in sys.argv)
         sys.exit(0)
     if "--blend" in sys.argv:
         print(f"Checking native Blender file {path.name}")

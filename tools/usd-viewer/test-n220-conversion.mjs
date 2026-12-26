@@ -248,6 +248,13 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
     assert.match(rig.suggestedFilename(), /\.blend$/);
     const blend = join(folder, "recovered.blend");
     await rig.saveAs(blend);
+    const edited = join(folder, "edited.blend");
+    for (const [input, mode] of [[blend, "--save-angles"], [edited, "--reopen-angles"]]) {
+      execFileSync(process.env.BLENDER_PATH, [
+        "--background", "--factory-startup", "--disable-autoexec", input, "--python-exit-code", "1",
+        "--python", args[0], "--", mode, edited, expectedPath,
+      ], { stdio: "inherit" });
+    }
     execFileSync(process.env.BLENDER_PATH, [
       "--background", "--disable-autoexec", blend, "--python-exit-code", "1",
       "--python", args[0], "--", "--blend", blend, expectedPath,

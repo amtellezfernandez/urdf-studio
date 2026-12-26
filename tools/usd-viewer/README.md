@@ -60,6 +60,9 @@ Run the conversion check with `npm run test:usd:n220-conversion`. It clicks
 To also test Blender, set `URDF_STUDIO_BLENDER_PATH` before starting the backend
 and `BLENDER_PATH` for the test. The test opens both the GLB and the downloaded
 Blender rig, checks the seven link poses and colors, and moves all six joints.
+It saves all six edits together, opens the edited file in a fresh Blender
+process with scripts disabled, and checks Rotation Z, Angle, and each link
+frame against the URDF. It rotates each joint again to verify the drivers.
 It verifies that the elbow follows the shoulder while retaining its local angle.
 With scripts disabled, select a joint and use **Rotate** around local Z or
 enter an absolute angle in **Transform → Rotation Z**. The read-only **Custom
