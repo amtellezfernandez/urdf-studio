@@ -49,7 +49,7 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await expect(section.locator("../span")).toHaveText("3");
   if (await section.getAttribute("title") === "Expand joint section") await section.click();
   await expect(wrist).toBeVisible();
-  const { pieces, point } = await page.evaluate(async () => {
+  const inspectWrist = () => page.evaluate(async () => {
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
     const { _roots } = await import(fiber.name);
     const meshes = [];
@@ -90,6 +90,7 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
       .map(({ name, mesh }) => [name, ...[mesh.material].flat().map(material => material.emissive?.getHex())]);
     return { pieces: meshes.map(({ name }) => name), point };
   });
+  const { pieces, point } = await inspectWrist();
   const expected = pieces.filter(name => ["left_wrist_yaw_link", "left_hand_C_MC"].includes(name));
   expect(expected).toEqual(expect.arrayContaining(["left_wrist_yaw_link", "left_hand_C_MC"]));
   await wrist.click();
@@ -111,20 +112,21 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   expect(before).toBeCloseTo(0, 5);
   await slider.press("ArrowRight");
   await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeGreaterThan(before);
-  const start = Number(await slider.getAttribute("aria-valuenow"));
-  await page.mouse.move(point.x, point.y);
-  await page.mouse.down();
-  const angles = [];
-  for (let step = 1; step <= 8; step++) {
-    await page.mouse.move(point.x, point.y - step * 6);
-    const target = start + step * 6 * 2.44 / 900;
-    await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(target, 5);
-    angles.push(Number(await slider.getAttribute("aria-valuenow")));
-  }
-  await page.mouse.up();
-  await page.mouse.move(0, 0);
-  console.log("Wrist angles", angles);
-  await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeCloseTo(angles.at(-1), 3);
+  const drag = async (point, start) => {
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    const angles = [];
+    for (let step = 1; step <= 8; step++) {
+      await page.mouse.move(point.x, point.y - step * 6);
+      const target = start + step * 6 * 2.44 / 900;
+      await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(target, 5);
+      angles.push(Number(await slider.getAttribute("aria-valuenow")));
+    }
+    await page.mouse.up();
+    await page.mouse.move(0, 0);
+    console.log("Wrist angles", angles);
+    await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeCloseTo(angles.at(-1), 5);
+  };
   const wristPose = () => page.evaluate(async () => {
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
     if (!fiber) return null;
@@ -139,13 +141,23 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
     });
     return pose;
   });
+  const recover = async saved => {
+    await page.reload();
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page.getByText("URDF · H2_Plus.urdf", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Recover", exact: true }).click();
+    await expect(page.getByText("Links (98)", { exact: true }).first()).toBeVisible({ timeout: 60000 });
+    await expect(slider).toBeVisible({ timeout: 30000 });
+    await expect.poll(wristPose, { timeout: 90000 }).toEqual(saved);
+    await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.angle, 5);
+  };
+  await drag(point, Number(await slider.getAttribute("aria-valuenow")));
   const saved = await wristPose();
-  await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText("URDF · H2_Plus.urdf", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
-  await expect(page.getByText("Links (98)", { exact: true }).first()).toBeVisible({ timeout: 60000 });
-  await expect(slider).toBeVisible({ timeout: 30000 });
-  await expect.poll(wristPose, { timeout: 90000 }).toEqual(saved);
-  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.angle, 5);
+  await recover(saved);
+  const recoveredPoint = (await inspectWrist()).point;
+  expect(recoveredPoint).toBeDefined();
+  await drag(recoveredPoint, saved.angle);
+  const updated = await wristPose();
+  expect(updated.angle).toBeGreaterThan(saved.angle);
+  await recover(updated);
 });

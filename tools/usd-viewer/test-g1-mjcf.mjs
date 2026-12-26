@@ -91,7 +91,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   expect(after.angle).toBe(before.angle);
   await page.getByText("left_elbow_joint", { exact: true }).first().click();
   await checkHighlight("left_elbow_joint");
-  const point = await canvas.evaluate(element => {
+  const shoulderPoint = () => canvas.evaluate(element => {
     const viewer = window.viewer;
     const joint = viewer.structure.joints.find(item => item.name === "left_shoulder_pitch_joint");
     const body = viewer.bodies[joint.body1Path.split("/")[1]];
@@ -108,6 +108,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
       }
     }
   });
+  const point = await shoulderPoint();
   expect(point).toBeDefined();
   await canvas.click({ position: point });
   await checkHighlight("left_shoulder_pitch_joint");
@@ -115,35 +116,46 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await slider.press("ArrowRight");
   await expect.poll(async () => (await pose()).shoulder).toBeGreaterThan(after.shoulder);
   expect((await pose()).position).not.toEqual(after.position);
-  const start = (await pose()).shoulder;
-  const box = await canvas.boundingBox();
-  const x = box.x + point.x;
-  const y = box.y + point.y;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  const angles = [];
-  const range = Number(await slider.getAttribute("max")) - Number(await slider.getAttribute("min"));
-  for (let step = 1; step <= 8; step++) {
-    await page.mouse.move(x, y - step * 6);
-    const target = start + step * 6 * range / box.height;
-    // The native range input rounds to the nearest 0.01 radian.
-    await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(target, 2);
-    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(target, 5);
-    angles.push(Number(await slider.inputValue()));
-  }
-  await page.mouse.up();
-  await page.mouse.move(0, 0);
-  console.log("Shoulder angles", angles);
-  await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(angles.at(-1), 2);
+  const drag = async (point, start) => {
+    const box = await canvas.boundingBox();
+    const x = box.x + point.x;
+    const y = box.y + point.y;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    const angles = [];
+    const range = Number(await slider.getAttribute("max")) - Number(await slider.getAttribute("min"));
+    for (let step = 1; step <= 8; step++) {
+      await page.mouse.move(x, y - step * 6);
+      const target = start + step * 6 * range / box.height;
+      // The native range input rounds to the nearest 0.01 radian.
+      await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(target, 2);
+      await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(target, 5);
+      angles.push(Number(await slider.inputValue()));
+    }
+    await page.mouse.up();
+    await page.mouse.move(0, 0);
+    console.log("Shoulder angles", angles);
+    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(angles.at(-1), 2);
+  };
+  const recover = async saved => {
+    await page.reload();
+    await page.getByRole("button", { name: "Review", exact: true }).click({ timeout: 15000 });
+    await page.getByText("MJCF · g1_dual_arm.xml", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Recover", exact: true }).click();
+    await expect.poll(() => canvas.evaluate(() => window.rendered.size), { timeout: 60000 }).toBe(22);
+    await expect(slider).toBeVisible({ timeout: 30000 });
+    await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(saved.shoulder, 2);
+    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(saved.shoulder, 5);
+    await expect.poll(async () => (await pose()).position).toEqual(saved.position);
+    await checkHighlight("left_shoulder_pitch_joint");
+  };
+  await drag(point, (await pose()).shoulder);
   const saved = await pose();
-  await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click({ timeout: 15000 });
-  await page.getByText("MJCF · g1_dual_arm.xml", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
-  await expect.poll(() => canvas.evaluate(() => window.rendered.size), { timeout: 60000 }).toBe(22);
-  await expect(slider).toBeVisible({ timeout: 30000 });
-  await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(saved.shoulder, 2);
-  await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(saved.shoulder, 5);
-  await expect.poll(async () => (await pose()).position).toEqual(saved.position);
-  await checkHighlight("left_shoulder_pitch_joint");
+  await recover(saved);
+  const recoveredPoint = await shoulderPoint();
+  expect(recoveredPoint).toBeDefined();
+  await drag(recoveredPoint, saved.shoulder);
+  const updated = await pose();
+  expect(updated.shoulder).toBeGreaterThan(saved.shoulder);
+  await recover(updated);
 });
