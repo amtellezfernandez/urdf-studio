@@ -14,7 +14,7 @@ import {
   writeStoredString,
   type RecentRobotSource,
 } from "@/app/pages/index/coreFolderUploadScreenState";
-import { discoverGitHubRobots } from "@/features/urdf/github/iluGitHubImport";
+import { discoverGitHubRobots, type RobotChoice } from "@/features/urdf/github/iluGitHubImport";
 import { readUnknownErrorMessage } from "@/shared/lib/errorMessages";
 import type { SourceEntryActions } from "@/app/pages/index/sourceEntryTypes";
 import type { NativeRobotFormat } from "@/features/layout/page/NativeRobotViewer";
@@ -86,7 +86,7 @@ export const useRobotSourceController = ({
 }: UseRobotSourceControllerParams) => {
   const stagedRobotRef = useRef<StagedRobotSource | null>(null);
   const scanRevision = useRef(0);
-  const [repository, setRepository] = useState<{ url: string; paths: string[] } | null>(null);
+  const [repository, setRepository] = useState<{ url: string; choices: RobotChoice[] } | null>(null);
   const [scanError, setScanError] = useState("");
   const [githubUrl, setGithubUrl] = useState("");
   const [githubUrdfPath, setGithubUrdfPath] = useState("");
@@ -208,10 +208,13 @@ export const useRobotSourceController = ({
     setLoadedRobotName(null);
     setIsLoadingUrl(true);
     try {
-      const paths = await discoverGitHubRobots(url);
+      const choices = await discoverGitHubRobots(url);
       if (revision !== scanRevision.current) return;
-      if (paths.length === 1) stageGithubRobotSource(url, paths[0]);
-      else setRepository({ url, paths });
+      if (choices.length === 1) {
+        stageGithubRobotSource(url, choices[0].path);
+        return true;
+      }
+      setRepository({ url, choices });
     } catch (error) {
       if (revision === scanRevision.current) {
         setScanError(readUnknownErrorMessage(error, "Could not scan this GitHub repository."));
@@ -236,12 +239,11 @@ export const useRobotSourceController = ({
   );
 
   const stageUrlRobotSource = useCallback(
-    (url: string): void => {
+    (url: string) => {
       const normalizedUrl = normalizeRemoteSourceUrl(url);
       const githubRepositoryUrl = normalizeGitHubRepositoryInput(normalizedUrl);
       if (githubRepositoryUrl) {
-        void scanRepository(githubRepositoryUrl);
-        return;
+        return scanRepository(githubRepositoryUrl);
       }
       const label = deriveSourceLabel(normalizedUrl, "Remote robot");
       stageRobot({
@@ -277,19 +279,20 @@ export const useRobotSourceController = ({
           }
         },
       });
+      return true;
     },
     [scanRepository, onOpenUsdSelected, onUrlSelected, rememberRecentRobotSource, stageRobot]
   );
 
   const stageUrlRobot = useCallback(
-    (event?: FormEvent<HTMLFormElement>): void => {
+    (event?: FormEvent<HTMLFormElement>) => {
       event?.preventDefault();
       const url = urlSource.trim();
       if (!url) {
         toast.error("Paste a repository name, GitHub URL, or robot file URL first.");
         return;
       }
-      stageUrlRobotSource(url);
+      return stageUrlRobotSource(url);
     },
     [stageUrlRobotSource, urlSource]
   );
@@ -359,8 +362,11 @@ export const useRobotSourceController = ({
     setRobotSourceDropActive,
     repository,
     scanError,
+    closeRepository: () => setRepository(null),
     selectRepositoryRobot: (path: string) => {
-      if (repository && repository.paths.includes(path)) stageGithubRobotSource(repository.url, path);
+      if (!repository) return;
+      setRepository(null);
+      stageGithubRobotSource(repository.url, path);
     },
     setUrlSource: (value: string) => {
       setUrlSource(value);

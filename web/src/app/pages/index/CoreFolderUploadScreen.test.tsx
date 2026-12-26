@@ -135,16 +135,15 @@ describe("CoreFolderUploadScreen", () => {
         input.dispatchEvent(paste);
         await flushAsyncWork();
       });
-      const select = screen.container.querySelector("select")!;
-      expect(Array.from(select.options, option => option.value)).toEqual(["", paths[0], paths[1], paths[4]]);
-      expect(getButtonByText(screen.container, "Load Setup").disabled).toBe(true);
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.textContent).not.toContain(paths[2]);
+      expect(dialog.textContent).not.toContain(paths[3]);
+      expect(dialog.textContent).toContain(paths[4]);
+      expect(getButtonByText(dialog, "Load").disabled).toBe(true);
+      await act(async () => clickButton(getButtonByText(dialog, paths[1])));
       expect(screen.actions.onGitHubSelected).not.toHaveBeenCalled();
       await act(async () => {
-        select.value = paths[1];
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      await act(async () => {
-        clickButton(getButtonByText(screen.container, "Load Setup"));
+        clickButton(getButtonByText(dialog, "Load"));
         await flushAsyncWork();
       });
       expect(screen.actions.onGitHubSelected).toHaveBeenCalledWith({ repoUrl, urdfPath: paths[1] });
@@ -156,12 +155,12 @@ describe("CoreFolderUploadScreen", () => {
         expect(reopened.container.textContent).toContain(paths[1]);
         expect(reopened.container.querySelector<HTMLInputElement>('input[placeholder^="owner/repository"]')?.value).toBe(repoUrl);
         expect(scan).toHaveBeenCalledOnce();
-        const load = getButtonByText(reopened.container, "Load Setup");
+        const load = reopened.container.querySelector<HTMLButtonElement>("form button[type=submit]")!;
         vi.mocked(reopened.actions.onGitHubSelected).mockRejectedValueOnce(new Error("Offline"));
-        await act(async () => clickButton(load));
+        await act(async () => load.form!.requestSubmit(load));
         expect(toastErrorMock).toHaveBeenCalledWith("Offline");
         expect(load.disabled).toBe(false);
-        await act(async () => clickButton(load));
+        await act(async () => load.form!.requestSubmit(load));
         expect(reopened.actions.onGitHubSelected).toHaveBeenLastCalledWith({ repoUrl, urdfPath: paths[1] });
       } finally {
         await reopened.unmount();

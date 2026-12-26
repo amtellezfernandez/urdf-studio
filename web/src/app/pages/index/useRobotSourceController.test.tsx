@@ -116,16 +116,16 @@ const renderRobotSourceController = async ({
 describe("useRobotSourceController", () => {
   it("ignores an older repository scan after the user pastes a new source", async () => {
     const harness = await renderRobotSourceController();
-    let finish!: (paths: string[]) => void;
+    let finish!: (paths: { path: string }[]) => void;
     const scan = vi.spyOn(github, "discoverGitHubRobots")
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
-      .mockResolvedValueOnce(["new.urdf"]);
+      .mockResolvedValueOnce([{ path: "new.urdf" }]);
     try {
       await act(async () => {
         harness.getHook().pasteUrl("acme/old");
         harness.getHook().pasteUrl("acme/new");
         await flushAsyncWork();
-        finish(["old.urdf"]);
+        finish([{ path: "old.urdf" }]);
       });
       expect(harness.getHook().stagedRobot?.label).toBe("new.urdf");
     } finally {

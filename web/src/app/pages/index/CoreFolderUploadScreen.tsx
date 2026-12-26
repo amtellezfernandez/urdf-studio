@@ -20,6 +20,7 @@ import { readUnknownErrorMessage } from "@/shared/lib/errorMessages";
 import { useGPUMode } from "@/shared/hooks/use-gpu-mode";
 import { useCameraStore } from "@/shared/store/useCameraStore";
 import { Button } from "@/shared/ui/button";
+import { RobotPicker } from "@/app/pages/index/RobotPicker";
 import { Input } from "@/shared/ui/input";
 import { Switch } from "@/shared/ui/switch";
 import {
@@ -83,6 +84,7 @@ export const CoreFolderUploadScreen = ({
   );
   const {
     clearLastLocalFolder,
+    closeRepository,
     handleFolderSelect,
     handleRobotSourceDrop,
     isLoadingUrl,
@@ -152,8 +154,8 @@ export const CoreFolderUploadScreen = ({
     void onPlayDemoMotion();
   }, [onPlayDemoMotion]);
 
-  const handleLoadSetup = useCallback(async (): Promise<void> => {
-    if (!stagedRobot) {
+  const handleLoadSetup = useCallback(async (remote = false): Promise<void> => {
+    if (!remote && !stagedRobot) {
       if (!loadedWorldLayoutName) {
         toast.error("Select a robot source or load a world layout before loading setup.");
         return;
@@ -164,7 +166,7 @@ export const CoreFolderUploadScreen = ({
     }
     setIsLoadingSetup(true);
     try {
-      await loadStagedRobot();
+      if (!await loadStagedRobot()) return;
       if (worldLayoutUrl.trim() && !loadedWorldLayoutName) {
         await loadWorldLayoutFromUrl(worldLayoutUrl);
       }
@@ -209,7 +211,10 @@ export const CoreFolderUploadScreen = ({
         dropHint="Drag a robot package here"
         onBrowse={() => folderInputRef.current?.click()}
       />
-      <form onSubmit={stageUrlRobot}>
+      <form onSubmit={async event => {
+        event.preventDefault();
+        if (stagedRobot?.recentKey || await stageUrlRobot()) await handleLoadSetup(true);
+      }}>
         <div className="flex w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <Input
             type="text"
@@ -225,7 +230,7 @@ export const CoreFolderUploadScreen = ({
           />
           <Button
             type="submit"
-            disabled={isLoadingSetup || isLoadingUrl || !urlSource.trim()}
+            disabled={isLoadingSetup || isLoadingUrl || (!urlSource.trim() && !stagedRobot?.recentKey)}
             size="sm"
             className={CORE_FOLDER_UPLOAD_SCREEN_PARAMS.sourceButtonClass}
           >
@@ -237,21 +242,17 @@ export const CoreFolderUploadScreen = ({
             Load
           </Button>
         </div>
-        {isLoadingUrl && <p role="status" className="mt-2 text-xs">Scanning repository…</p>}
+        {isLoadingUrl && !stagedRobot && <p role="status" className="mt-2 text-xs">Scanning repository…</p>}
         {scanError && <p role="alert" className="mt-2 text-xs text-red-400">{scanError}</p>}
         {repository && (
-          <label className="mt-2 block text-xs">
-            Robot files ({repository.paths.length})
-            <select
-              className="mt-1 block w-full min-w-0 rounded border border-border bg-background p-2"
-              value={stagedRobot?.path ?? ""}
-              onChange={event => selectRepositoryRobot(event.target.value)}
-              disabled={isLoadingSetup}
-            >
-              <option value="" disabled>Choose a robot</option>
-              {repository.paths.map(path => <option key={path} value={path}>{path}</option>)}
-            </select>
-          </label>
+          <RobotPicker
+            choices={repository.choices}
+            onClose={closeRepository}
+            onLoad={path => {
+              selectRepositoryRobot(path);
+              void handleLoadSetup(true);
+            }}
+          />
         )}
         {isHuggingFaceOpenUsdUrl(urlSource) ? (
           <p className="text-[11px] text-[#ff63d5]">
