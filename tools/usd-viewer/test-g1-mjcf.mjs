@@ -113,4 +113,24 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await slider.press("ArrowRight");
   await expect.poll(async () => (await pose()).shoulder).toBeGreaterThan(after.shoulder);
   expect((await pose()).position).not.toEqual(after.position);
+  const start = (await pose()).shoulder;
+  const box = await canvas.boundingBox();
+  const x = box.x + point.x;
+  const y = box.y + point.y;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const angles = [];
+  const range = Number(await slider.getAttribute("max")) - Number(await slider.getAttribute("min"));
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(x, y - step * 6);
+    const target = start + step * 6 * range / box.height;
+    // The native range input rounds to the nearest 0.01 radian.
+    await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(target, 2);
+    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(target, 5);
+    angles.push(Number(await slider.inputValue()));
+  }
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  console.log("Shoulder angles", angles);
+  await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(angles.at(-1), 2);
 });

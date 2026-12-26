@@ -37,6 +37,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const selectedPath = useNativeRobotStructureStore((state) => state.selectedPath);
   const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
+  const viewerValues = useRef<Record<string, number> | null>(null);
 
   useEffect(() => {
     setStructure(null);
@@ -51,6 +52,15 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     const handleMessage = (event: MessageEvent): void => {
       if (event.source !== frameRef.current?.contentWindow) return;
+      if (event.data?.type === "MJCF_JOINT_CHANGE" && source.format === "MJCF") {
+        const { path, value } = event.data;
+        const state = useNativeRobotStructureStore.getState();
+        const joint = state.structure?.joints.find(item => item.path === path);
+        if (!joint || !Number.isFinite(value) || value < (joint.lowerLimit ?? -Infinity) ||
+            value > (joint.upperLimit ?? Infinity)) return;
+        state.setJointValue(path, value);
+        viewerValues.current = useNativeRobotStructureStore.getState().jointValues;
+      }
       if (event.data?.type === "MJCF_SELECT" && source.format === "MJCF") {
         const { structure, selectPath } = useNativeRobotStructureStore.getState();
         const path = event.data.path;
@@ -105,6 +115,8 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;
+    // A delayed echo of a drag sample would rewind the pose in the iframe.
+    if (source.format === "MJCF" && jointValues === viewerValues.current) return;
     frameRef.current.contentWindow.postMessage({ type: `${source.format}_SET_JOINT_VALUES`, values: jointValues }, "*");
   }, [jointValues, ready, source.format]);
 

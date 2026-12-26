@@ -9,6 +9,7 @@ import {
 import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei/core/OrbitControls.js";
 import * as THREE from "three";
+import { jointDragValue } from "../../../public/studioViewport.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import URDFLoader, { type URDFJoint, type URDFRobot } from "urdf-loader";
 import { toast } from "sonner";
@@ -457,6 +458,7 @@ const URDFModel = ({
   const draggingJointRef = useRef<string | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragStartRef = useRef<{
+    pointerId: number;
     x: number;
     y: number;
     angle: number;
@@ -1266,43 +1268,21 @@ const URDFModel = ({
       const jointName = draggingJointRef.current;
       if (!jointName || !robotRef.current) return;
       const dragStart = dragStartRef.current;
-      if (!dragStart) return;
+      if (!dragStart || e.pointerId !== dragStart.pointerId || !(e.buttons & 1)) return;
       
       lastPointerRef.current = { x: e.clientX, y: e.clientY };
       const robot = robotRef.current;
       const joint = robot.joints?.[jointName];
       if (!joint) return;
       
-      // Use world/floor reference: vertical mouse movement controls joint angle
-      // Map mouse Y movement to joint range: full screen height maps to full joint range
-      // This is independent of robot orientation - always uses world coordinates
-      const screenHeight = window.innerHeight;
-      const dy = dragStart.y - e.clientY; // Inverted: mouse up = positive angle
-      const dx = e.clientX - dragStart.x;
-      
-      // Calculate sensitivity: full screen height should cover full joint range
-      // Handle unlimited joints (continuous) - use reasonable range for sensitivity calculation
-      const isUnlimited = !isFinite(dragStart.lower) || !isFinite(dragStart.upper);
-      const effectiveLower = isUnlimited ? -Math.PI * 2 : dragStart.lower;
-      const effectiveUpper = isUnlimited ? Math.PI * 2 : dragStart.upper;
-      const jointRange = effectiveUpper - effectiveLower;
       const wheelDrag = isWheelLikeJoint(jointName, joint);
-      const sensitivity = (jointRange / screenHeight) * (wheelDrag ? 2.2 : 1);
-      
-      // Calculate new angle based on initial angle + vertical offset
-      // Mouse up (negative dy) increases angle, mouse down (positive dy) decreases angle
-      const dragSignal = wheelDrag ? dy + dx * 0.35 : dy;
-      const next = dragStart.angle + (dragSignal * sensitivity);
-      
-      // Clamp to joint limits (only if limits are finite)
-      let clampedNext = next;
-      if (isFinite(dragStart.lower)) {
-        clampedNext = Math.max(dragStart.lower, clampedNext);
-      }
-      if (isFinite(dragStart.upper)) {
-        clampedNext = Math.min(dragStart.upper, clampedNext);
-      }
-      
+      const clampedNext = jointDragValue(
+        dragStart,
+        e.clientY,
+        window.innerHeight / (wheelDrag ? 2.2 : 1),
+        wheelDrag ? (e.clientX - dragStart.x) * 0.35 : 0
+      );
+
       const now =
         typeof performance !== "undefined" && performance.now
           ? performance.now()
@@ -1324,7 +1304,8 @@ const URDFModel = ({
       }
     };
 
-    const handleDocumentPointerUp = () => {
+    const handleDocumentPointerUp = (event: PointerEvent) => {
+      if (dragStartRef.current && event.pointerId !== dragStartRef.current.pointerId) return;
       animationController.setManualDragActive(false);
       if (draggingAssemblyRef.current) {
         draggingAssemblyRef.current = null;
@@ -1344,10 +1325,12 @@ const URDFModel = ({
     };
 
     document.addEventListener("pointermove", handleDocumentPointerMove);
-    document.addEventListener("pointerup", handleDocumentPointerUp);
+    document.addEventListener("pointerup", handleDocumentPointerUp, true);
+    document.addEventListener("pointercancel", handleDocumentPointerUp, true);
     return () => {
       document.removeEventListener("pointermove", handleDocumentPointerMove);
-      document.removeEventListener("pointerup", handleDocumentPointerUp);
+      document.removeEventListener("pointerup", handleDocumentPointerUp, true);
+      document.removeEventListener("pointercancel", handleDocumentPointerUp, true);
       animationController.setManualDragActive(false);
     };
   }, [
@@ -1429,6 +1412,7 @@ const URDFModel = ({
       const limits = getJointLimits(jointLimits, jointName);
       const currentAngle = resolveJointScalarValue(joint) ?? 0;
       dragStartRef.current = {
+        pointerId: e.pointerId,
         x: e.clientX,
         y: e.clientY,
         angle: currentAngle,
@@ -1875,9 +1859,7 @@ export const Viewer3D = ({
   );
 
   // Drag mode state
-  const [dragMode, setDragMode] = useState<DragMode>(() =>
-    isAssemblyWorkspace ? "move-joints" : "drag-handle"
-  );
+  const [dragMode, setDragMode] = useState<DragMode>("move-joints");
   const canUseDragHandleMode = useMemo(
     () =>
       canUseViewerDragHandleMode({

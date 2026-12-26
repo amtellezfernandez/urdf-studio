@@ -106,6 +106,21 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   const slider = page.getByRole("slider", { name: "Move left_wrist_yaw_joint", exact: true }).first();
   await expect(slider).toBeVisible();
   const before = await page.evaluate(() => window.wristAngle());
+  expect(before).toBeCloseTo(0, 5);
   await slider.press("ArrowRight");
   await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeGreaterThan(before);
+  const start = Number(await slider.getAttribute("aria-valuenow"));
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  const angles = [];
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(point.x, point.y - step * 6);
+    const target = start + step * 6 * 2.44 / 900;
+    await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(target, 5);
+    angles.push(Number(await slider.getAttribute("aria-valuenow")));
+  }
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  console.log("Wrist angles", angles);
+  await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeCloseTo(angles.at(-1), 3);
 });

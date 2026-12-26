@@ -1,5 +1,5 @@
 
-import { configureStudioViewport } from "../studioViewport.js";
+import { configureStudioViewport, jointDragValue } from "../studioViewport.js";
 import * as THREE from "three";
 
 import {
@@ -12,7 +12,6 @@ import {
   removeAllMujocoRoots,
 } from "./mujocoUtils.js";
 import { DragStateManager } from "./utils/DragStateManager.js";
-import { JointDragManager } from "./utils/JointDragManager.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 import load_mujoco from "./modules/mujoco/mujoco.js";
@@ -98,18 +97,6 @@ export class Mujoco {
       this.controls
     );
 
-    // Joint drag manager for manipulating joints when simulation is paused
-    this.jointDragManager = new JointDragManager(
-      this.scene,
-      this.renderer,
-      this.camera,
-      this.container.parentElement,
-      this.controls,
-      null // Will be set when simulation is loaded
-    );
-
-    // Initially enable joint drag manager (starts paused) and disable physics drag
-    this.jointDragManager.enable();
     this.dragStateManager.disable();
 
     this.hoverRaycaster = new THREE.Raycaster();
@@ -118,26 +105,60 @@ export class Mujoco {
     this.hoveredBody = null;
     this.selectedBody = null;
     const canvas = this.renderer.domElement;
-    canvas.addEventListener("pointermove", event => {
-      if (!event.buttons) this.setHover(this.pickBody(event));
-    });
-    canvas.addEventListener("pointerleave", () => this.setHover(null));
     canvas.addEventListener("pointerdown", event => {
-      this.press = event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
-        ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
-    }, true);
-    canvas.addEventListener("pointerup", event => {
-      const press = this.press;
-      this.press = null;
-      if (!press || press.id !== event.pointerId || !this.structure ||
-          Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
+      if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+          !this.structure || !this.params.paused || this.press) return;
       const body = this.pickBody(event);
       const path = body ? `body/${body.bodyID}` : null;
       const joint = this.structure.joints.find(item => item.body1Path === path);
-      this.selectPath(joint?.path ?? path);
-      window.parent.postMessage({ type: "MJCF_SELECT", path: joint?.path ?? path }, window.location.origin);
+      this.press = { x: event.clientX, y: event.clientY, id: event.pointerId, path, joint };
+      if (!joint) return;
+      const id = Number(joint.path.split("/")[1]);
+      const addr = this.model.jnt_qposadr[id];
+      Object.assign(this.press, {
+        addr,
+        angle: this.state.qpos[addr],
+        lower: joint.lowerLimit ?? -Infinity,
+        upper: joint.upperLimit ?? Infinity,
+      });
+      this.controls.enabled = false;
+      canvas.setPointerCapture(event.pointerId);
+      this.selectBodyPath(joint.path);
     }, true);
-    canvas.addEventListener("pointercancel", () => { this.press = null; });
+    canvas.addEventListener("pointermove", event => {
+      if (!event.buttons) this.setHover(this.pickBody(event));
+      const press = this.press;
+      if (!press?.joint || press.id !== event.pointerId) return;
+      const value = jointDragValue(press, event.clientY, canvas.clientHeight);
+      if (value === this.state.qpos[press.addr]) return;
+      this.state.qpos[press.addr] = value;
+      this.simulation.forward();
+      window.parent.postMessage({ type: "MJCF_JOINT_CHANGE", path: press.joint.path, value }, window.location.origin);
+    });
+    canvas.addEventListener("pointerleave", () => this.setHover(null));
+    canvas.addEventListener("pointerup", event => {
+      const press = this.press;
+      if (!press || press.id !== event.pointerId) return;
+      this.endPress();
+      if (!press.joint && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 4) {
+        this.selectBodyPath(press.path);
+      }
+    }, true);
+    const cancel = event => {
+      if (this.press?.id === event.pointerId) this.endPress();
+    };
+    canvas.addEventListener("pointercancel", cancel);
+    canvas.addEventListener("lostpointercapture", cancel);
+  }
+
+  endPress() {
+    if (this.press?.joint) this.controls.enabled = true;
+    this.press = null;
+  }
+
+  selectBodyPath(path) {
+    this.selectPath(path);
+    window.parent.postMessage({ type: "MJCF_SELECT", path }, window.location.origin);
   }
 
   pickBody(event) {
@@ -189,9 +210,8 @@ export class Mujoco {
     // Switch between joint drag manager (when paused) and physics drag manager (when simulating)
     if (this.params["paused"]) {
       this.dragStateManager.disable();
-      this.jointDragManager.enable();
     } else {
-      this.jointDragManager.disable();
+      this.endPress();
       this.dragStateManager.enable();
     }
   }
@@ -277,11 +297,7 @@ export class Mujoco {
         this.mujoco_time += timestep * 1000.0;
       }
     } else if (this.params["paused"]) {
-      // If paused, the joint drag manager handles manipulation and calls simulation.forward() when needed
-      // Only call forward if no joint manipulation is happening
-      if (!this.jointDragManager.active) {
-        this.simulation.forward();
-      }
+      if (!this.press?.joint) this.simulation.forward();
     }
 
     // Update body transforms from current simulation state
@@ -392,6 +408,7 @@ window.addEventListener("message", async (event) => {
         }
         break;
       case "LOAD_SCENE":
+        viewer.endPress();
         viewer.setHover(null);
         viewer.selectPath(null);
         viewer.structure = null;
@@ -406,10 +423,6 @@ window.addEventListener("message", async (event) => {
           viewer.bodies,
           viewer.lights,
         ] = await loadSceneFromURL(mujoco, normalizedRoot, viewer, event.data.files);
-
-        // Update joint drag manager with the new model and simulation
-        viewer.jointDragManager.simulation = viewer.simulation;
-        viewer.jointDragManager.model = viewer.model;
 
         viewer.simulation.resetData();
         viewer.simulation.forward();

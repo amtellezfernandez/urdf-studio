@@ -1,5 +1,13 @@
 import * as THREE from "three";
 
+// Measure from the initial press so the result is independent of pointer event frequency.
+export function jointDragValue(start, clientY, height, wheelOffset = 0) {
+  const { lower, upper, angle, y } = start;
+  const range = Number.isFinite(lower) && Number.isFinite(upper) ? upper - lower : 4 * Math.PI;
+  const value = angle + (y - clientY + wheelOffset) * range / Math.max(1, height);
+  return Math.min(upper, Math.max(lower, value));
+}
+
 export function bindStudioOrbit(controls) {
   const { domElement, mouseButtons } = controls;
   const syncButtons = event => {
