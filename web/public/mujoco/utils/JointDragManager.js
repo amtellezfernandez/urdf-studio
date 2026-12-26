@@ -60,8 +60,6 @@ export class JointDragManager {
     this.arrow.cone.material.opacity = 0.5;
     this.arrow.visible = false;
 
-    this.previouslySelected = null;
-    this.highlightColor = 0xff0000;
 
     this.localHit = new THREE.Vector3();
     this.worldHit = new THREE.Vector3();
@@ -81,7 +79,6 @@ export class JointDragManager {
       document.addEventListener("pointermove", this.boundOnPointer, true);
       document.addEventListener("pointerup", this.boundOnPointer, true);
       document.addEventListener("pointerout", this.boundOnPointer, true);
-      this.container.addEventListener("dblclick", this.boundOnPointer, false);
     }
   }
 
@@ -96,11 +93,6 @@ export class JointDragManager {
       document.removeEventListener("pointermove", this.boundOnPointer, true);
       document.removeEventListener("pointerup", this.boundOnPointer, true);
       document.removeEventListener("pointerout", this.boundOnPointer, true);
-      this.container.removeEventListener(
-        "dblclick",
-        this.boundOnPointer,
-        false
-      );
 
       // End any active dragging
       if (this.active) {
@@ -507,27 +499,5 @@ export class JointDragManager {
       this.end(evt);
     }
 
-    if (evt.type === "dblclick") {
-      this.start(evt.clientX, evt.clientY);
-      this.doubleClick = true;
-
-      if (this.draggedJoint) {
-        if (this.draggedJoint === this.previouslySelected) {
-          this.draggedJoint.material.emissive.setHex(0x000000);
-          this.previouslySelected = null;
-        } else {
-          if (this.previouslySelected) {
-            this.previouslySelected.material.emissive.setHex(0x000000);
-          }
-          this.draggedJoint.material.emissive.setHex(this.highlightColor);
-          this.previouslySelected = this.draggedJoint;
-        }
-      } else {
-        if (this.previouslySelected) {
-          this.previouslySelected.material.emissive.setHex(0x000000);
-          this.previouslySelected = null;
-        }
-      }
-    }
   }
 }

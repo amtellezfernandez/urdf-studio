@@ -47,11 +47,11 @@ const resolveJointNameForLink = (
 
 const resolveAncestorLinkName = (
   object: THREE.Object3D,
-  linkNames: ReadonlySet<string>
+  links: URDFRobot["links"]
 ): string | undefined => {
   let cursor: THREE.Object3D | null = object;
   while (cursor) {
-    if (linkNames.has(cursor.name)) {
+    if (links[cursor.name] === cursor) {
       return cursor.name;
     }
     cursor = cursor.parent;
@@ -67,8 +67,7 @@ export const resolveRobotPointerSelection = ({
   robot: URDFRobot;
 }): RobotPointerSelection => {
   const hitRobot = isObjectDescendantOf(hitObject, robot);
-  const linkNameSet = new Set(Object.keys(robot.links || {}));
-  let linkName = resolveAncestorLinkName(hitObject, linkNameSet);
+  let linkName = resolveAncestorLinkName(hitObject, robot.links || {});
   let jointName = linkName ? resolveJointNameForLink(robot, linkName) : null;
 
   if (!jointName) {

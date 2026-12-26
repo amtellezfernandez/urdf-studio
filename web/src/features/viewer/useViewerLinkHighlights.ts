@@ -21,24 +21,6 @@ type UseViewerLinkHighlightsParams = {
   selectedLink?: string | null;
 };
 
-type HighlightableMaterial = THREE.Material & {
-  color?: {
-    getHex?: () => number;
-    setHex?: (value: number) => void;
-  };
-  userData: THREE.Material["userData"] & {
-    isHighlighted?: boolean;
-    originalColor?: number;
-    originalMesh?: THREE.Mesh;
-  };
-};
-
-const toMaterials = (material: THREE.Material | THREE.Material[]): THREE.Material[] =>
-  Array.isArray(material) ? material : [material];
-
-const isHighlightableMaterial = (material: THREE.Material): boolean =>
-  "emissive" in material || "color" in material;
-
 const resolveJointHighlightColor = (
   jointName: string | null,
   jointLimits: JointLimits | undefined,
@@ -59,49 +41,15 @@ const resolveJointHighlightColor = (
   return hexToThreeJsHex(jointColors.light_gray);
 };
 
-const restoreHighlightedMesh = (mesh: THREE.Mesh): void => {
-  toMaterials(mesh.material).forEach((material) => {
-    setEmissiveColor(material, 0x000000);
-    const colorMaterial = material as HighlightableMaterial;
-    if (
-      colorMaterial.color?.setHex &&
-      typeof colorMaterial.userData.originalColor === "number"
-    ) {
-      colorMaterial.color.setHex(colorMaterial.userData.originalColor);
-    }
-  });
-};
-
-const ensureHighlightableMeshMaterials = (mesh: THREE.Mesh): THREE.Material[] | null => {
-  const materials = toMaterials(mesh.material);
-  if (!materials.some(isHighlightableMaterial)) {
-    return null;
+const tintMaterial = (material: THREE.Material, color: number) => {
+  const copy = material.clone();
+  if ("emissive" in copy) {
+    setEmissiveColor(copy, color);
+    if ("emissiveIntensity" in copy) copy.emissiveIntensity = 1;
+  } else if ("color" in copy && copy.color instanceof THREE.Color) {
+    copy.color.setHex(color);
   }
-  const needsClone = materials.some((material) => !material.userData.isHighlighted);
-  if (!needsClone) {
-    return toMaterials(mesh.material);
-  }
-
-  const clonedMaterials = materials.map((material) => material.clone());
-  mesh.material = Array.isArray(mesh.material) ? clonedMaterials : clonedMaterials[0];
-  clonedMaterials.forEach((material) => {
-    const colorMaterial = material as HighlightableMaterial;
-    colorMaterial.userData.isHighlighted = true;
-    colorMaterial.userData.originalMesh = mesh;
-    if (colorMaterial.color?.getHex) {
-      colorMaterial.userData.originalColor = colorMaterial.color.getHex();
-    }
-  });
-  return clonedMaterials;
-};
-
-const applyMaterialHighlight = (material: THREE.Material, highlightColor: number): void => {
-  if ("emissive" in material) {
-    setEmissiveColor(material, highlightColor);
-    return;
-  }
-  const colorMaterial = material as HighlightableMaterial;
-  colorMaterial.color?.setHex?.(highlightColor);
+  return copy;
 };
 
 export const useViewerLinkHighlights = ({
@@ -110,12 +58,18 @@ export const useViewerLinkHighlights = ({
   selectedJoint,
   selectedLink,
 }: UseViewerLinkHighlightsParams) => {
-  const highlightedMeshesRef = useRef<THREE.Mesh[]>([]);
+  const highlightedMeshesRef = useRef(new Map<THREE.Mesh, {
+    original: THREE.Material | THREE.Material[];
+    tinted: THREE.Material | THREE.Material[];
+  }>());
   const highlightedLinks = useLinkHighlightStore((state) => state.highlightedLinks);
 
   const clearHighlights = useCallback(() => {
-    highlightedMeshesRef.current.forEach(restoreHighlightedMesh);
-    highlightedMeshesRef.current = [];
+    for (const [mesh, { original, tinted }] of highlightedMeshesRef.current) {
+      if (mesh.material === tinted) mesh.material = original;
+      for (const material of Array.isArray(tinted) ? tinted : [tinted]) material.dispose();
+    }
+    highlightedMeshesRef.current.clear();
   }, []);
 
   const applyHighlightToLink = useCallback(
@@ -131,24 +85,20 @@ export const useViewerLinkHighlights = ({
         jointLimits,
         options?.colorOverride
       );
-      const allLinkNames = new Set(Object.keys(robot.links || {}));
+      const joints = new Set<THREE.Object3D>(Object.values(robot.joints || {}));
 
       const traverseLinkOnly = (object: THREE.Object3D) => {
-        if (object instanceof THREE.Mesh) {
-          const activeMaterials = ensureHighlightableMeshMaterials(object);
-          if (activeMaterials) {
-            activeMaterials.forEach((material) =>
-              applyMaterialHighlight(material, highlightColor)
-            );
-            highlightedMeshesRef.current.push(object);
-          }
+        // Fixed attachments move with this link. Stop at the next movable joint.
+        if (joints.has(object) && (object as THREE.Object3D & { jointType?: string }).jointType !== "fixed") return;
+        if (object instanceof THREE.Mesh && !highlightedMeshesRef.current.has(object)) {
+          const original = object.material;
+          const tinted = Array.isArray(original)
+            ? original.map(material => tintMaterial(material, highlightColor))
+            : tintMaterial(original, highlightColor);
+          highlightedMeshesRef.current.set(object, { original, tinted });
+          object.material = tinted;
         }
-
-        object.children.forEach((child) => {
-          if (!allLinkNames.has(child.name)) {
-            traverseLinkOnly(child);
-          }
-        });
+        object.children.forEach(traverseLinkOnly);
       };
 
       traverseLinkOnly(link);
@@ -192,7 +142,7 @@ export const useViewerLinkHighlights = ({
     [robotRef]
   );
 
-  useEffect(() => {
+  const refreshHighlights = useCallback(() => {
     const robot = robotRef.current;
     if (!robot) {
       clearHighlights();
@@ -203,6 +153,7 @@ export const useViewerLinkHighlights = ({
     } else if (selectedJoint) {
       const linkName = getLinkNameForJoint(selectedJoint);
       if (linkName) highlightLink(linkName, selectedJoint);
+      else clearHighlights();
     } else if (selectedLink) {
       highlightLink(selectedLink);
     } else {
@@ -219,7 +170,13 @@ export const useViewerLinkHighlights = ({
     selectedLink,
   ]);
 
+  useEffect(() => {
+    refreshHighlights();
+    return clearHighlights;
+  }, [clearHighlights, refreshHighlights]);
+
   return {
+    refreshHighlights,
     highlightLink,
   };
 };

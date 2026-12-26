@@ -112,137 +112,76 @@ export class Mujoco {
     this.jointDragManager.enable();
     this.dragStateManager.disable();
 
-    // Add hover highlighting functionality
     this.hoverRaycaster = new THREE.Raycaster();
-    this.hoveredBody = null;
     this.mousePos = new THREE.Vector2();
-    this.originalMaterials = new Map(); // Store original materials for restoration
-    this.highlightColor = new THREE.Color(0xfbe651); // Yellow highlight color similar to URDF viewer
-
-    // Add mouse move event listener for hover detection
-    this.renderer.domElement.addEventListener(
-      "mousemove",
-      this.onMouseMove.bind(this)
-    );
-    this.renderer.domElement.addEventListener(
-      "mouseleave",
-      this.onMouseLeave.bind(this)
-    );
+    this.originalMaterials = new Map();
+    this.hoveredBody = null;
+    this.selectedBody = null;
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener("pointermove", event => {
+      if (!event.buttons) this.setHover(this.pickBody(event));
+    });
+    canvas.addEventListener("pointerleave", () => this.setHover(null));
+    canvas.addEventListener("pointerdown", event => {
+      this.press = event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
+        ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
+    }, true);
+    canvas.addEventListener("pointerup", event => {
+      const press = this.press;
+      this.press = null;
+      if (!press || press.id !== event.pointerId || !this.structure ||
+          Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
+      const body = this.pickBody(event);
+      const path = body ? `body/${body.bodyID}` : null;
+      const joint = this.structure.joints.find(item => item.body1Path === path);
+      this.selectPath(joint?.path ?? path);
+      window.parent.postMessage({ type: "MJCF_SELECT", path: joint?.path ?? path }, window.location.origin);
+    }, true);
+    canvas.addEventListener("pointercancel", () => { this.press = null; });
   }
 
-  onMouseMove(event) {
-    // Update mouse position for raycasting
+  pickBody(event) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.mousePos.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.mousePos.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    // Update raycaster
     this.hoverRaycaster.setFromCamera(this.mousePos, this.camera);
+    const bodies = Object.values(this.bodies).filter(body => body.bodyID > 0 && body.visible);
+    const hit = this.hoverRaycaster.intersectObjects(bodies, true).find(({ object }) => object.visible);
+    return hit ? this.bodies[hit.object.bodyID] : null;
+  }
 
-    // Check for intersections with scene objects
-    const intersects = this.hoverRaycaster.intersectObjects(
-      this.scene.children,
-      true
-    );
+  setHover(body) {
+    if (this.hoveredBody === body) return;
+    this.hoveredBody = body;
+    this.refreshHighlights();
+  }
 
-    let newHoveredBody = null;
+  selectPath(path) {
+    const joint = this.structure?.joints.find(item => item.path === path);
+    const bodyPath = joint?.body1Path ?? path;
+    this.selectedBody = bodyPath?.startsWith("body/") ? this.bodies[bodyPath.split("/")[1]] : null;
+    this.refreshHighlights();
+  }
 
-    // Find the first intersected object that has a bodyID
-    for (let i = 0; i < intersects.length; i++) {
-      let obj = intersects[i].object;
-
-      // If the object has a bodyID, find the corresponding body group
-      if (obj.bodyID !== undefined && obj.bodyID > 0) {
-        // Find the body group in this.bodies
-        const bodyGroup = this.bodies[obj.bodyID];
-        if (bodyGroup && bodyGroup.name) {
-          newHoveredBody = bodyGroup;
-          break;
-        }
-      }
+  refreshHighlights() {
+    for (const [mesh, original] of this.originalMaterials) {
+      for (const material of [mesh.material].flat()) material.dispose();
+      mesh.material = original;
     }
-
-    // Check if hover state changed
-    if (newHoveredBody !== this.hoveredBody) {
-      // Remove highlighting from previously hovered body
-      if (this.hoveredBody) {
-        this.removeBodyHighlight(this.hoveredBody);
-        window.parent.postMessage(
-          {
-            type: "BODY_MOUSEOUT",
-            bodyName: this.hoveredBody.name,
-          },
-          "*"
-        );
-      }
-
-      // Update hovered body
-      this.hoveredBody = newHoveredBody;
-
-      // Apply highlighting to newly hovered body
-      if (this.hoveredBody) {
-        this.applyBodyHighlight(this.hoveredBody);
-        window.parent.postMessage(
-          {
-            type: "BODY_MOUSEOVER",
-            bodyName: this.hoveredBody.name,
-          },
-          "*"
-        );
-      }
-    }
-  }
-
-  applyBodyHighlight(bodyGroup) {
-    // Traverse all children (meshes) in the body group and apply highlighting
-    bodyGroup.traverse((child) => {
-      if (child.isMesh && child.material) {
-        // Store original material properties if not already stored
-        if (!this.originalMaterials.has(child.uuid)) {
-          this.originalMaterials.set(child.uuid, {
-            emissive: child.material.emissive.clone(),
-            emissiveIntensity: child.material.emissiveIntensity || 0,
-          });
-        }
-
-        // Apply highlight
-        child.material.emissive.copy(this.highlightColor);
-        child.material.emissiveIntensity = 0.3;
-      }
-    });
-  }
-
-  removeBodyHighlight(bodyGroup) {
-    // Traverse all children (meshes) in the body group and remove highlighting
-    bodyGroup.traverse((child) => {
-      if (
-        child.isMesh &&
-        child.material &&
-        this.originalMaterials.has(child.uuid)
-      ) {
-        // Restore original material properties
-        const original = this.originalMaterials.get(child.uuid);
-        child.material.emissive.copy(original.emissive);
-        child.material.emissiveIntensity = original.emissiveIntensity;
-
-        // Clean up stored material
-        this.originalMaterials.delete(child.uuid);
-      }
-    });
-  }
-
-  onMouseLeave() {
-    // Clear hover state when mouse leaves the canvas
-    if (this.hoveredBody) {
-      this.removeBodyHighlight(this.hoveredBody);
-      window.parent.postMessage(
-        {
-          type: "BODY_MOUSEOUT",
-          bodyName: this.hoveredBody.name,
-        },
-        "*"
-      );
-      this.hoveredBody = null;
+    this.originalMaterials.clear();
+    for (const body of new Set([this.selectedBody, this.hoveredBody])) {
+      if (!body?.visible) continue;
+      body.traverse(mesh => {
+        if (!mesh.isMesh || !mesh.material || mesh.bodyID !== body.bodyID) return;
+        this.originalMaterials.set(mesh, mesh.material);
+        const tint = material => {
+          const clone = material.clone();
+          clone.emissive.setHex(body === this.selectedBody ? 0x23aaff : 0xfbe651);
+          clone.emissiveIntensity = 0.8;
+          return clone;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(tint) : tint(mesh.material);
+      });
     }
   }
 
@@ -421,6 +360,9 @@ window.addEventListener("message", async (event) => {
         viewer.simulation.forward();
         break;
       }
+      case "MJCF_SELECT_PATH":
+        viewer.selectPath(event.data.path);
+        break;
       case "MJCF_SET_HIDDEN": {
         if (!viewer.structure) break;
         const hidden = new Set(event.data.paths);
@@ -428,6 +370,7 @@ window.addEventListener("message", async (event) => {
         for (const joint of viewer.structure.joints) {
           if (hidden.has(joint.path)) viewer.bodies[joint.body1Path.split("/")[1]].visible = false;
         }
+        viewer.refreshHighlights();
         break;
       }
       case "RESET_POSE":
@@ -449,6 +392,8 @@ window.addEventListener("message", async (event) => {
         }
         break;
       case "LOAD_SCENE":
+        viewer.setHover(null);
+        viewer.selectPath(null);
         viewer.structure = null;
         removeAllMujocoRoots(viewer);
         // Stage provided scene content (xml/files) only; no public fetching

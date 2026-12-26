@@ -42,7 +42,33 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await expect.poll(() => frame.locator("canvas").evaluate(() => { return window.rendered.size; }), { timeout: 30000 }).toBe(22);
   await expect(page.getByRole("button", { name: /joints \(14\)/i })).toBeVisible({ timeout: 30000 });
   const shoulder = page.getByText("left_shoulder_pitch_joint", { exact: true }).first();
+  const canvas = frame.locator("canvas");
+  const pieces = await canvas.evaluate(() => {
+    const { bodies, structure } = window.viewer;
+    const meshes = [];
+    for (const body of Object.values(bodies)) {
+      body.traverseVisible(mesh => {
+        if (mesh.isMesh && mesh.bodyID === body.bodyID) meshes.push({ mesh, original: mesh.material });
+      });
+    }
+    window.highlighted = () => meshes.filter(({ mesh, original }) => mesh.material !== original)
+      .map(({ mesh }) => [mesh.bodyID, ...[mesh.material].flat().map(material => material.emissive.getHex())]);
+    return structure.joints.map(joint => ({
+      name: joint.name,
+      body: Number(joint.body1Path.split("/")[1]),
+      count: meshes.filter(({ mesh }) => joint.body1Path === `body/${mesh.bodyID}`).length,
+    }));
+  });
+  const checkHighlight = async name => {
+    const { body, count } = pieces.find(joint => joint.name === name);
+    expect(count).toBeGreaterThan(0);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => canvas.evaluate(() => window.highlighted())).toEqual(
+      Array.from({ length: count }, () => [body, 0x23aaff])
+    );
+  };
   await shoulder.click();
+  await checkHighlight("left_shoulder_pitch_joint");
   const slider = page.getByRole("slider", { name: "Move left_shoulder_pitch_joint" });
   const pose = () => frame.locator("canvas").evaluate(() => {
     const { model, state, bodies } = window.viewer;
@@ -61,4 +87,6 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   console.log("Elbow", before, after);
   expect(after.shoulder).not.toBe(before.shoulder);
   expect(after.angle).toBe(before.angle);
+  await page.getByText("left_elbow_joint", { exact: true }).first().click();
+  await checkHighlight("left_elbow_joint");
 });

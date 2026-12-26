@@ -42,4 +42,38 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
     });
     return colors.map(rgb => rgb.map(value => Number(value.toFixed(5))));
   }), { timeout: 30000 }).toEqual(expect.arrayContaining([[0, 0, 0], [0.79216, 0.81961, 0.93333]]));
+
+  const wrist = page.locator('[title="left_wrist_yaw_joint"]').first();
+  await page.getByPlaceholder("Search joints...").fill("left_wrist");
+  await page.getByTitle("Expand joint section").first().click();
+  await expect(wrist).toBeVisible();
+  const pieces = await page.evaluate(async () => {
+    const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
+    const { _roots } = await import(fiber.name);
+    const meshes = [];
+    for (const root of _roots.values()) root.store.getState().scene.traverseVisible(node => {
+      if (!node.isURDFRobot) return;
+      for (const [name, link] of Object.entries(node.links)) {
+        for (const visual of link.children.filter(child => child.isURDFVisual)) {
+          visual.traverseVisible(mesh => {
+            if (mesh.isMesh) meshes.push({ name, mesh, original: mesh.material });
+          });
+        }
+      }
+    });
+    window.highlighted = () => meshes.filter(({ mesh, original }) => mesh.material !== original)
+      .map(({ name, mesh }) => [name, ...[mesh.material].flat().map(material => material.emissive?.getHex())]);
+    return meshes.map(({ name }) => name);
+  });
+  const expected = pieces.filter(name => ["left_wrist_yaw_link", "left_hand_C_MC"].includes(name));
+  expect(expected).toEqual(expect.arrayContaining(["left_wrist_yaw_link", "left_hand_C_MC"]));
+  await wrist.click();
+  await page.mouse.move(0, 0);
+  const highlighted = () => page.evaluate(() => window.highlighted());
+  await expect.poll(async () => (await highlighted()).map(([name]) => name)).toEqual(expected);
+  expect((await highlighted()).every(([, ...colors]) => colors.every(Boolean))).toBe(true);
+  await page.locator('[title="left_wrist_pitch_joint"]').first().click();
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => (await highlighted()).map(([name]) => name))
+    .toEqual(pieces.filter(name => name === "left_wrist_pitch_link"));
 });

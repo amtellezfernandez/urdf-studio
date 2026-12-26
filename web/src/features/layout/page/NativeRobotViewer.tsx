@@ -51,6 +51,12 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     const handleMessage = (event: MessageEvent): void => {
       if (event.source !== frameRef.current?.contentWindow) return;
+      if (event.data?.type === "MJCF_SELECT" && source.format === "MJCF") {
+        const { structure, selectPath } = useNativeRobotStructureStore.getState();
+        const path = event.data.path;
+        if (path === null || structure?.joints.some(item => item.path === path) ||
+            structure?.links.some(item => item.path === path)) selectPath(path);
+      }
       if (event.data?.type === "IFRAME_READY") setReady(true);
       if (event.data?.type === "USD_AXIS_ADAPTER") {
         const adapter = event.data;
@@ -71,7 +77,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.jointValues]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;
@@ -82,9 +88,12 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   }, [ready, gpuMode]);
 
   useEffect(() => {
-    if (!ready || source.format !== "USD" || !frameRef.current?.contentWindow) return;
-    frameRef.current.contentWindow.postMessage({ type: "USD_SELECT_PRIM", path: selectedPath }, "*");
-  }, [ready, selectedPath, source.format]);
+    if (!ready || !frameRef.current?.contentWindow) return;
+    frameRef.current.contentWindow.postMessage({
+      type: source.format === "USD" ? "USD_SELECT_PRIM" : "MJCF_SELECT_PATH",
+      path: selectedPath,
+    }, window.location.origin);
+  }, [ready, loaded, selectedPath, source.format]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

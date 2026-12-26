@@ -279,6 +279,8 @@ export interface Viewer3DProps {
   initialMeshFiles?: MeshFiles;
   selectedJoint?: string | null;
   selectedLink?: string | null;
+  hoveredLink?: string | null;
+  hoveredJoint?: string | null;
   jointValues?: Record<string, number>;
   jointLimits?: JointLimits;
   jointAxes?: JointAxisMap;
@@ -340,6 +342,8 @@ const URDFModel = ({
   onRobotReadyChange,
   selectedJoint,
   selectedLink,
+  hoveredLink,
+  hoveredJoint,
   onSelectPart,
   onJointChange,
   onDragActiveChange,
@@ -382,6 +386,8 @@ const URDFModel = ({
   onRobotReadyChange?: (ready: boolean) => void;
   selectedJoint?: string | null;
   selectedLink?: string | null;
+  hoveredLink?: string | null;
+  hoveredJoint?: string | null;
   onSelectPart?: (payload: {
     robotId?: string;
     linkName?: string;
@@ -619,6 +625,10 @@ const URDFModel = ({
     onRobotReadyChange?.(false);
     setError(null);
     const materialApplyScheduler = createUrdfVisualMaterialApplyScheduler({
+      applyMaterials: root => {
+        applyUrdfVisualMaterials(root);
+        refreshHighlightsRef.current();
+      },
       shouldApply: (root) => !abortController.signal.aborted && robotRef.current === root,
     });
 
@@ -1016,12 +1026,18 @@ const URDFModel = ({
     thumbnailFramingWorldObjects,
   ]);
 
-  const { highlightLink } = useViewerLinkHighlights({
+  const { highlightLink, refreshHighlights } = useViewerLinkHighlights({
     robotRef,
     jointLimits,
-    selectedJoint,
-    selectedLink,
+    selectedJoint: hoveredJoint ?? (hoveredLink ? null : selectedJoint),
+    selectedLink: hoveredLink ?? selectedLink,
   });
+  const refreshHighlightsRef = useRef(refreshHighlights);
+  const hoveredObject = useRef<THREE.Object3D | null>(null);
+  refreshHighlightsRef.current = refreshHighlights;
+  useEffect(() => {
+    if (robotReady) refreshHighlightsRef.current();
+  }, [robotReady]);
 
   const isWheelLikeJoint = useCallback((jointName: string, joint: URDFJoint | undefined) => {
     if (!joint) return false;
@@ -1477,6 +1493,16 @@ const URDFModel = ({
     <group
       ref={sceneGroupRef}
       onPointerDown={handlePointerDown}
+      onPointerMove={event => {
+        if (event.buttons || !robotRef.current || isAssemblyWorkspace || hoveredObject.current === event.object) return;
+        hoveredObject.current = event.object;
+        const { linkName, jointName } = resolveRobotPointerSelection({ hitObject: event.object, robot: robotRef.current });
+        if (linkName) highlightLink(linkName, jointName);
+      }}
+      onPointerLeave={() => {
+        hoveredObject.current = null;
+        refreshHighlightsRef.current();
+      }}
     >
       <group ref={robotGroupRef} />
       <JointAxisIndicator
@@ -1513,6 +1539,8 @@ export const Viewer3D = ({
   initialMeshFiles = {},
   selectedJoint = null,
   selectedLink: selectedLinkProp = null,
+  hoveredLink,
+  hoveredJoint,
   jointValues = {},
   jointLimits = {},
   jointAxes = {},
@@ -3793,6 +3821,8 @@ export const Viewer3D = ({
                 onRobotReadyChange={setIkHandlesReady}
                 selectedJoint={selectedJoint}
                 selectedLink={selectedLink}
+                hoveredJoint={hoveredJoint}
+                hoveredLink={hoveredLink}
                 jointLimits={jointLimits}
                 jointAxes={jointAxes}
                 gpuMode={effectiveGpuMode}
@@ -3820,8 +3850,8 @@ export const Viewer3D = ({
                   // Update selection and highlight
                   onLinkSelect?.(nextSelection.linkName);
                   onJointSelect?.(nextSelection.jointName);
-                  onLinkHover?.(nextSelection.linkName);
-                  onJointHover?.(nextSelection.jointName);
+                  onLinkHover?.(null);
+                  onJointHover?.(null);
                 }}
                 onJointChange={(j, v) => {
                   if (onJointChange) {

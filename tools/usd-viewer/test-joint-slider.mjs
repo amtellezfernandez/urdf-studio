@@ -23,7 +23,9 @@ test("joint edits survive viewer startup, dragging, unit changes and switching r
       const transfer = new DataTransfer();
       transfer.items.add(new File([`<robot name="arm">
         <link name="base"/><link name="arm"><visual><geometry><box size="1 0.1 0.1"/></geometry></visual></link>
-        <link name="tool"/>
+        <link name="tool"><visual><geometry><box size="0.1 0.1 0.1"/></geometry></visual></link>
+        <link name="cap"><visual name="tool"><geometry><sphere radius="0.1"/></geometry></visual></link>
+        <joint name="cap_mount" type="fixed"><parent link="arm"/><child link="cap"/></joint>
         <joint name="shoulder" type="continuous"><parent link="base"/><child link="arm"/><axis xyz="0 0 1"/></joint>
         <joint name="slide" type="prismatic"><parent link="arm"/><child link="tool"/><axis xyz="1 0 0"/>
           <limit lower="-1" upper="1" velocity="2" effort="4"/></joint>
@@ -57,6 +59,23 @@ test("joint edits survive viewer startup, dragging, unit changes and switching r
   await field.press("Enter");
   releaseViewer();
   await expect.poll(renderedAngle, { timeout: 15000 }).toBeCloseTo(0.25, 2);
+  const highlighted = () => page.evaluate(async () => {
+    const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
+    const { _roots } = await import(fiber.name);
+    const names = [];
+    for (const root of _roots.values()) root.store.getState().scene.traverseVisible(node => {
+      if (!node.isURDFRobot) return;
+      for (const [name, link] of Object.entries(node.links)) {
+        for (const visual of link.children.filter(child => child.isURDFVisual)) {
+          visual.traverse(mesh => {
+            if (mesh.isMesh && mesh.material.emissive?.getHex()) names.push(name);
+          });
+        }
+      }
+    });
+    return names.sort();
+  });
+  await expect.poll(highlighted).toEqual(["arm", "cap"]);
   const lower = Number(await slider.getAttribute("aria-valuemin"));
   const upper = Number(await slider.getAttribute("aria-valuemax"));
   await page.mouse.down();
@@ -82,7 +101,7 @@ test("joint edits survive viewer startup, dragging, unit changes and switching r
   await expect(field).toHaveValue("0.76");
   await expect.poll(renderedAngle).toBeCloseTo(0.76, 3);
 
-  const row = page.getByRole("spinbutton", { name: "Joint angle" });
+  const row = page.locator('[role="spinbutton"][title^="shoulder:"]');
   const valueBox = await row.boundingBox();
   await page.mouse.move(valueBox.x + 5, valueBox.y + 5);
   await page.mouse.down();

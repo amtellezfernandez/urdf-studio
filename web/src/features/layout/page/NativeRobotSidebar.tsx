@@ -9,7 +9,7 @@ import { useCameraStore } from "@/shared/store/useCameraStore";
 import { useObjectStore } from "@/features/objects";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { ChevronsLeft } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { API_BASE_URL } from "@/shared/config/api";
 
@@ -54,6 +54,10 @@ export const NativeRobotSidebar = ({
     return Array.from(grouped.entries());
   }, [items]);
   const selectedJoint = structure?.joints.find((item) => item.path === selectedPath) ?? null;
+  useEffect(() => {
+    if (source.format !== "MJCF" || !selectedPath) return;
+    setTab(selectedJoint ? "joints" : "links");
+  }, [selectedJoint, selectedPath, source.format]);
   const selectedJointValue = selectedJoint ? jointValues[selectedJoint.path] ?? 0 : 0;
   const handleDownloadPoseState = () => {
     const payload = {

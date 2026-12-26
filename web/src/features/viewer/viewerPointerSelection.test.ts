@@ -53,12 +53,13 @@ describe("viewerPointerSelection", () => {
     const robot = createRobot();
     const link = new THREE.Group();
     const mesh = new THREE.Mesh();
+    mesh.name = "other_link";
     link.name = "wrist_link";
     robot.add(link);
     link.add(mesh);
     assignRobotStructure({
       robot,
-      links: { wrist_link: link },
+      links: { wrist_link: link, other_link: new THREE.Group() },
       joints: { wrist_joint: createJointWithChild(link) },
     });
 
