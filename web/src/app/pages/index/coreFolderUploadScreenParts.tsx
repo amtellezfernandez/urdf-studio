@@ -127,6 +127,7 @@ export const LocalSourceButtons = ({
 );
 
 export const RecentLinkPanel = ({
+  selectedKey,
   title,
   emptyLabel,
   entries,
@@ -139,6 +140,7 @@ export const RecentLinkPanel = ({
   title: string;
   emptyLabel: string;
   entries: RecentLinkEntry[];
+  selectedKey?: string;
   onLoadEntry: (entryKey: string) => void | Promise<void>;
   onRemoveEntry: (entryKey: string) => void;
   lastLocalLabel?: string | null;
@@ -158,8 +160,9 @@ export const RecentLinkPanel = ({
           <button
             key={entry.key}
             type="button"
-            className="group inline-flex max-w-full items-center gap-1 rounded-md border border-border/30 bg-background/20 px-1.5 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:border-border/45 hover:bg-background/35 hover:text-foreground"
+            className="group inline-flex max-w-full items-center gap-1 rounded-md border border-border/30 bg-background/20 px-1.5 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:border-border/45 hover:bg-background/35 hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground"
             title={entry.title}
+            aria-pressed={selectedKey === undefined ? undefined : entry.key === selectedKey}
             onClick={() => {
               void onLoadEntry(entry.key);
             }}

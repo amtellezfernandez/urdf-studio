@@ -21,6 +21,7 @@ import type { NativeRobotFormat } from "@/features/layout/page/NativeRobotViewer
 
 type StagedRobotSource = {
   label: string;
+  recentKey?: string;
   path?: string;
   kind: "local" | "github" | "url";
   load: () => Promise<void>;
@@ -177,8 +178,10 @@ export const useRobotSourceController = ({
   const stageGithubRobotSource = useCallback(
     (repoUrl: string, urdfPath: string): void => {
       const label = deriveSourceLabel(urdfPath || repoUrl, "GitHub robot");
+      const source = { kind: "github" as const, repoUrl, urdfPath: urdfPath || undefined };
       stageRobot({
         label,
+        recentKey: recentRobotSourceKey(source),
         kind: "github",
         path: urdfPath,
         load: async () => {
@@ -186,11 +189,7 @@ export const useRobotSourceController = ({
           try {
             await onGitHubSelected({ repoUrl, urdfPath: urdfPath || undefined });
             setLoadedRobotName(label);
-            rememberRecentRobotSource({
-              kind: "github",
-              repoUrl,
-              urdfPath: urdfPath || undefined,
-            });
+            rememberRecentRobotSource(source);
           } finally {
             setIsLoadingGithub(false);
           }
@@ -248,6 +247,7 @@ export const useRobotSourceController = ({
       stageRobot({
         label,
         kind: "url",
+        recentKey: recentRobotSourceKey({ kind: "url", url: normalizedUrl }),
         load: async () => {
           setIsLoadingUrl(true);
           try {
@@ -302,6 +302,7 @@ export const useRobotSourceController = ({
       if (!source) return;
       if (source.kind === "github") {
         setRepository(null);
+        setUrlSource(source.repoUrl);
         setGithubUrl(source.repoUrl);
         setGithubUrdfPath(source.urdfPath ?? "");
         if (source.urdfPath) stageGithubRobotSource(source.repoUrl, source.urdfPath);
@@ -367,9 +368,10 @@ export const useRobotSourceController = ({
       setRepository(null);
       setScanError("");
       setIsLoadingUrl(false);
-      if (stagedRobotRef.current?.kind === "github") {
+      if (stagedRobotRef.current?.kind !== "local") {
         stagedRobotRef.current = null;
         setStagedRobot(null);
+        setLoadedRobotName(null);
       }
     },
     pasteUrl: (value: string) => {

@@ -148,6 +148,24 @@ describe("CoreFolderUploadScreen", () => {
         await flushAsyncWork();
       });
       expect(screen.actions.onGitHubSelected).toHaveBeenCalledWith({ repoUrl, urdfPath: paths[1] });
+      const reopened = await renderCoreFolderUploadScreen();
+      try {
+        const recent = getButtonByText(reopened.container, "robot.urdf");
+        await act(async () => clickButton(recent));
+        expect(recent.getAttribute("aria-pressed")).toBe("true");
+        expect(reopened.container.textContent).toContain(paths[1]);
+        expect(reopened.container.querySelector<HTMLInputElement>('input[placeholder^="owner/repository"]')?.value).toBe(repoUrl);
+        expect(scan).toHaveBeenCalledOnce();
+        const load = getButtonByText(reopened.container, "Load Setup");
+        vi.mocked(reopened.actions.onGitHubSelected).mockRejectedValueOnce(new Error("Offline"));
+        await act(async () => clickButton(load));
+        expect(toastErrorMock).toHaveBeenCalledWith("Offline");
+        expect(load.disabled).toBe(false);
+        await act(async () => clickButton(load));
+        expect(reopened.actions.onGitHubSelected).toHaveBeenLastCalledWith({ repoUrl, urdfPath: paths[1] });
+      } finally {
+        await reopened.unmount();
+      }
     } finally {
       scan.mockRestore();
       await screen.unmount();

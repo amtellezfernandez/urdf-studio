@@ -4,6 +4,8 @@ import { chromium } from "playwright";
 import { expect } from "playwright/test";
 
 const joint = "FL_hip_joint";
+const repo = "https://github.com/unitreerobotics/unitree_ros";
+const path = "robots/go2_description/urdf/go2_description.urdf";
 
 async function snapshot(page) {
   return page.evaluate(async name => {
@@ -41,7 +43,7 @@ async function snapshot(page) {
   }, joint);
 }
 
-test("Unitree Go2 retains its edited hip and rendered meshes after URDF recovery", async t => {
+test("Unitree Go2 recovers its edited pose and reopens from Recent Robot Sources", async t => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH, args: ["--enable-unsafe-swiftshader"],
   });
@@ -51,10 +53,10 @@ test("Unitree Go2 retains its edited hip and rendered meshes after URDF recovery
   await page.addInitScript(() => localStorage.setItem("urdf-studio-optional-runtime-onboarding-v1", "seen"));
   await page.goto(process.env.STUDIO_URL ?? "http://127.0.0.1:5173");
   const input = page.getByPlaceholder(/owner\/repository/);
-  await input.fill("https://github.com/unitreerobotics/unitree_ros");
+  await input.fill(repo);
   await input.press("Enter");
   await page.getByRole("combobox", { name: /Robot files/ }).selectOption(
-    "robots/go2_description/urdf/go2_description.urdf", { timeout: 60000 }
+    path, { timeout: 60000 }
   );
   await page.getByRole("button", { name: "Load Setup" }).click();
   await expect.poll(() => snapshot(page), { timeout: 120000 }).not.toBeNull();
@@ -88,4 +90,21 @@ test("Unitree Go2 retains its edited hip and rendered meshes after URDF recovery
   assert.deepEqual(recovered.meshes, original.meshes);
   assert.ok(recovered.frame.every((value, i) => Math.abs(value - edited.frame[i]) < 0.001));
   console.log("Recovered", recovered.angle, "rad on", joint, "with meshes on", Object.keys(recovered.meshes).length, "links");
+
+  await page.reload();
+  await page.getByText("Recent Robot Sources", { exact: true }).waitFor();
+  const recent = page.getByRole("button", { name: "go2_description.urdf", exact: true });
+  await expect(recent).toHaveCount(1);
+  await recent.click();
+  await expect(recent).toHaveAttribute("aria-pressed", "true");
+  await expect(input).toHaveValue(repo);
+  await expect(page.getByText(path, { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: /Robot files/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Load Setup" }).click();
+  await expect(page.getByText("Loading robot…", { exact: true })).toBeVisible();
+  await expect.poll(() => snapshot(page), { timeout: 120000 }).not.toBeNull();
+  const reopened = await snapshot(page);
+  assert.deepEqual(reopened.meshes, original.meshes);
+  assert.equal(reopened.angle, original.angle);
+  console.log("Reopened Go2 from recents with meshes on", Object.keys(reopened.meshes).length, "links");
 });

@@ -21,7 +21,6 @@ import type {
   UrdfFileInput,
 } from "@/features/urdf/loader/urdfLoaderTypes";
 import type { SourceEntryGitHubParams } from "@/app/pages/index/sourceEntryTypes";
-import { readUnknownErrorMessage } from "@/shared/lib/errorMessages";
 import type { GitHubSource } from "@/shared/store/useGitHubSourceStore";
 import type { NativeRobotFormat } from "@/features/layout/page/NativeRobotViewer";
 
@@ -54,41 +53,40 @@ export const useIndexSourceLoaders = ({
 
   const handleLoadGitHubSource = useCallback(
     async ({ repoUrl, urdfPath, assetPath, token }: SourceEntryGitHubParams) => {
-      try {
-        const repoInfo = parseGitHubUrl(repoUrl);
-        if (!repoInfo) {
-          throw new Error("Enter a valid GitHub repository URL.");
-        }
+      const repoInfo = parseGitHubUrl(repoUrl);
+      if (!repoInfo) {
+        throw new Error("Enter a valid GitHub repository URL.");
+      }
 
-        const pinnedPath = repoInfo.path && isRobotFilePath(repoInfo.path)
-          ? repoInfo.path : undefined;
-        const sourceInfo = {
-          owner: repoInfo.owner,
-          repo: repoInfo.repo,
-          path: pinnedPath ? undefined : repoInfo.path,
-          branch: repoInfo.branch,
-        };
-        const files = await fetchIluGitHubRepoFiles(sourceInfo, token);
-        const requestedPath = assetPath?.trim() || urdfPath?.trim() || pinnedPath;
-        const nativePrimary = requestedPath && /\.(mjcf|xml|usd|usda|usdc|usdz)$/i.test(requestedPath)
-          ? files.find((file) => file.type === "file" && file.path === requestedPath)
-          : undefined;
-        if (nativePrimary) {
-          const format: NativeRobotFormat = /\.(usd|usda|usdc|usdz)$/i.test(nativePrimary.path) ? "USD" : "MJCF";
-          const parent = nativePrimary.path.includes("/")
-            ? nativePrimary.path.slice(0, nativePrimary.path.lastIndexOf("/"))
-            : "";
-          const packageFiles = files.filter((file) => file.type === "file" &&
-            (!parent || file.path === parent || file.path.startsWith(`${parent}/`)));
-          const fileObjects = await fetchGitHubFilesAsFileObjects(
-            files,
-            repoInfo.owner,
-            repoInfo.repo,
-            token,
-            packageFiles
-          );
-          await onNativeRobotSelected(fileObjects, nativePrimary.path, format);
-          toast.success(`Loaded ${nativePrimary.path} from GitHub`);
+      const pinnedPath = repoInfo.path && isRobotFilePath(repoInfo.path)
+        ? repoInfo.path : undefined;
+      const sourceInfo = {
+        owner: repoInfo.owner,
+        repo: repoInfo.repo,
+        path: pinnedPath ? undefined : repoInfo.path,
+        branch: repoInfo.branch,
+      };
+      const files = await fetchIluGitHubRepoFiles(sourceInfo, token);
+      const requestedPath = assetPath?.trim() || urdfPath?.trim() || pinnedPath;
+      const nativePrimary = requestedPath && /\.(mjcf|xml|usd|usda|usdc|usdz)$/i.test(requestedPath)
+        ? files.find((file) => file.type === "file" && file.path === requestedPath)
+        : undefined;
+      if (nativePrimary) {
+        const format: NativeRobotFormat = /\.(usd|usda|usdc|usdz)$/i.test(nativePrimary.path) ? "USD" : "MJCF";
+        const parent = nativePrimary.path.includes("/")
+          ? nativePrimary.path.slice(0, nativePrimary.path.lastIndexOf("/"))
+          : "";
+        const packageFiles = files.filter((file) => file.type === "file" &&
+          (!parent || file.path === parent || file.path.startsWith(`${parent}/`)));
+        const fileObjects = await fetchGitHubFilesAsFileObjects(
+          files,
+          repoInfo.owner,
+          repoInfo.repo,
+          token,
+          packageFiles
+        );
+        await onNativeRobotSelected(fileObjects, nativePrimary.path, format);
+        toast.success(`Loaded ${nativePrimary.path} from GitHub`);
           return;
         }
         const candidatePath = requestedPath
@@ -122,34 +120,24 @@ export const useIndexSourceLoaders = ({
         });
         await loadFilesFromFolderWithFreshCameras(fileList);
         toast.success(`Loaded ${candidatePath} from GitHub`);
-      } catch (error) {
-        const message = readUnknownErrorMessage(error, "Failed to load GitHub repository.");
-        toast.error(message);
-        throw error;
-      }
     },
     [loadFilesFromFolderWithFreshCameras, onNativeRobotSelected, setGitHubSource]
   );
 
   const handleLoadUrlSource = useCallback(
     async (url: string) => {
-      try {
-        const resolvedUrl = resolveRemoteUrdfFileUrl(url);
-        const response = await fetch(resolvedUrl);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch URDF URL (${response.status})`);
-        }
-        const content = await response.text();
-        const file = new File([content], inferRemoteUrdfFileName(resolvedUrl), {
-          type: response.headers.get("content-type") || "application/xml",
-        });
-        clearGitHubSource();
-        await loadFilesFromFolderWithFreshCameras([file]);
-        toast.success("Loaded URDF from URL");
-      } catch (error) {
-        const message = readUnknownErrorMessage(error, "Failed to load URDF URL.");
-        toast.error(message);
+      const resolvedUrl = resolveRemoteUrdfFileUrl(url);
+      const response = await fetch(resolvedUrl);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch URDF URL (${response.status})`);
       }
+      const content = await response.text();
+      const file = new File([content], inferRemoteUrdfFileName(resolvedUrl), {
+        type: response.headers.get("content-type") || "application/xml",
+      });
+      clearGitHubSource();
+      await loadFilesFromFolderWithFreshCameras([file]);
+      toast.success("Loaded URDF from URL");
     },
     [clearGitHubSource, loadFilesFromFolderWithFreshCameras]
   );

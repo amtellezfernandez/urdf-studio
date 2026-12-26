@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { readUnknownErrorMessage } from "@/shared/lib/errorMessages";
 import { useGPUMode } from "@/shared/hooks/use-gpu-mode";
 import { useCameraStore } from "@/shared/store/useCameraStore";
 import { Button } from "@/shared/ui/button";
@@ -168,6 +169,8 @@ export const CoreFolderUploadScreen = ({
         await loadWorldLayoutFromUrl(worldLayoutUrl);
       }
       toast.success("Setup loaded.");
+    } catch (error) {
+      toast.error(readUnknownErrorMessage(error, "Could not load the selected robot."));
     } finally {
       setIsLoadingSetup(false);
     }
@@ -222,7 +225,7 @@ export const CoreFolderUploadScreen = ({
           />
           <Button
             type="submit"
-            disabled={isLoadingUrl || !urlSource.trim()}
+            disabled={isLoadingSetup || isLoadingUrl || !urlSource.trim()}
             size="sm"
             className={CORE_FOLDER_UPLOAD_SCREEN_PARAMS.sourceButtonClass}
           >
@@ -256,7 +259,7 @@ export const CoreFolderUploadScreen = ({
           </p>
         ) : null}
       </form>
-      {stagedRobot || loadedRobotName ? (
+      {(stagedRobot || loadedRobotName) && (
         <div className="space-y-2 rounded-md border border-border/70 bg-background/40 p-2.5">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             {loadedRobotName ? (
@@ -264,17 +267,21 @@ export const CoreFolderUploadScreen = ({
             ) : (
               <Bot className="h-3.5 w-3.5" />
             )}
-            <span>{loadedRobotName ? "Loaded Robot" : "Selected Robot"}</span>
+            <span role="status">
+              {isLoadingSetup ? "Loading robot…" : loadedRobotName ? "Loaded Robot" : "Selected Robot"}
+            </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <span className="inline-flex items-center rounded-md bg-muted px-2 py-1 text-xs text-foreground">
-              {loadedRobotName ?? stagedRobot?.label}
+            <span className="max-w-full break-all rounded-md bg-muted px-2 py-1 text-xs text-foreground">
+              {stagedRobot?.path || loadedRobotName || stagedRobot?.label}
             </span>
           </div>
         </div>
-      ) : repository || isLoadingUrl || scanError ? null : (
+      )}
+      {!isLoadingSetup && !isLoadingUrl && !repository && !scanError && (
         <RecentLinkPanel
           title="Recent Robot Sources"
+          selectedKey={stagedRobot?.recentKey}
           emptyLabel="No recent robot sources yet."
           entries={toRecentRobotSourceEntries(recentRobotSources)}
           onLoadEntry={stageRecentRobotSource}
@@ -298,6 +305,11 @@ export const CoreFolderUploadScreen = ({
               {showRecovery ? "Hide" : "Review"}
             </Button>
           </div>
+          {stagedRobot && (
+            <p className="text-xs text-muted-foreground">
+              Load Setup opens the selected source. Review your previous work to recover edits.
+            </p>
+          )}
           {showRecovery && [localDraftRecovery, nativeDraftRecovery].map(draft => draft && (
             <div key={draft === localDraftRecovery ? "local" : "native"} className="flex items-center justify-between gap-2 text-xs">
               <span className="min-w-0 truncate text-muted-foreground">
