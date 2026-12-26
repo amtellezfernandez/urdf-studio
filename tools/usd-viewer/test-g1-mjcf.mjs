@@ -178,4 +178,8 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await expect.poll(pose).toEqual(updated);
   await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(updated.shoulder, 5);
   await recover(updated);
+  const editor = page.getByTitle("Joint Editor (left_shoulder_pitch_joint)");
+  await expect(editor).toBeVisible();
+  await page.getByRole("button", { name: "Close editor", exact: true }).click();
+  await expect(slider).toHaveCount(0);
 });

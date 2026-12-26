@@ -167,4 +167,8 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await expect.poll(wristPose).toEqual(updated);
   await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(updated.angle, 5);
   await recover(updated);
+  const editor = page.getByTitle("Joint Editor (left_wrist_yaw_joint)");
+  await expect(editor).toBeVisible();
+  await page.getByRole("button", { name: "Close editor", exact: true }).click();
+  await expect(slider).toHaveCount(0);
 });

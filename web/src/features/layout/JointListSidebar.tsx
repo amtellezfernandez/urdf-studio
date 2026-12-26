@@ -1,3 +1,4 @@
+import { SidebarEditorHeader, jointEditorTitle } from "@/features/layout/SidebarEditorHeader";
 import React, {
   useCallback,
   useDeferredValue,
@@ -7,7 +8,7 @@ import React, {
   useState,
 } from "react";
 import { JointControl } from "@/features/layout/JointControl";
-import { Camera as CameraIcon, X } from "lucide-react";
+import { Camera as CameraIcon } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import {
   type JointAxisMap,
@@ -377,7 +378,7 @@ export const JointListSidebar = ({
       return `Link Batch Editor (${selectedBatchLinkNames.length})`;
     }
     if (selectedCameraId) return "Camera Editor";
-    if (selectedJoint) return `Joint Editor (${selectedJoint})`;
+    if (selectedJoint) return jointEditorTitle(selectedJoint);
     if (selectedLink) return `Link Editor (${selectedLink})`;
     if (selectedObjectId) return "Object Editor";
     return "No Selection";
@@ -994,30 +995,10 @@ export const JointListSidebar = ({
 
         {/* Bottom Section: General Editor */}
         <div className={SIDEBAR_SECTION_CLASS}>
-          {/* Header */}
-          <div className={SIDEBAR_SECTION_HEADER_CLASS}>
-            <div className="flex items-center justify-between">
-              <span
-                className="text-[10px] font-semibold uppercase tracking-[0.06em] text-foreground/90 truncate pr-2"
-                title={editorTitle}
-              >
-                {editorTitle}
-              </span>
-              {(selectedJoint ||
-                selectedLink ||
-                selectedObjectId ||
-                selectedCameraId ||
-                hasSelectedBatchLinks) && (
-                <button
-                  onClick={closeSidebarEditor}
-                  className="text-muted-foreground hover:text-foreground transition-colors rounded p-0.5 hover:bg-muted/40"
-                  title="Close editor"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
+          <SidebarEditorHeader
+            title={editorTitle}
+            onClose={editorTitle === "No Selection" ? undefined : closeSidebarEditor}
+          />
 
           {/* Editor Content */}
           <div className="flex-1 min-h-0 overflow-y-scroll overflow-x-hidden pr-1 blender-scrollbar [scrollbar-gutter:stable]">

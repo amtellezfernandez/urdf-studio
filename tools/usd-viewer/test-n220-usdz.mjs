@@ -65,6 +65,11 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   const { page, frame, pose: saved } = await openPackage(browser, first);
   await page.getByText("joint_2", { exact: true }).first().click();
   const slider = page.getByRole("slider", { name: "Move joint_2" });
+  const editor = page.getByTitle("Joint Editor (joint_2)");
+  await expect(editor).toBeVisible();
+  await page.getByRole("button", { name: "Close editor", exact: true }).click();
+  await expect(slider).toHaveCount(0);
+  await page.getByText("joint_2", { exact: true }).first().click();
   await slider.focus();
   await slider.press("PageDown");
 
