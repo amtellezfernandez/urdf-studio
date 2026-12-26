@@ -12,6 +12,7 @@ from backend.models.simulator_runtime import (
     SIMULATOR_GENESIS_ID,
     SIMULATOR_MJLAB_ID,
     SIMULATOR_MJX_ID,
+    SIMULATOR_NEWTON_ID,
     SIMULATOR_PYBULLET_ID,
     SimulatorRuntimeDependency,
     SimulatorRuntimeStatus,
@@ -24,11 +25,10 @@ from backend.scripts.simulator_workspace_check import (
     WorkspaceTarget,
     _check_target,
     _module_command,
+    WORKSPACE_TARGETS,
     _prepare_blender_command,
-    _prepare_genesis_command,
     _prepare_mjx_command,
     _prepare_mujoco_command,
-    _prepare_pybullet_command,
     _print_human_results,
     _report_has_camera_artifacts,
     _selected_simulator_ids_from_args,
@@ -108,6 +108,7 @@ def test_workspace_check_default_targets_include_registered_workspace_plugins() 
 
     assert SIMULATOR_GENESIS_ID in target_ids
     assert SIMULATOR_MJX_ID in target_ids
+    assert SIMULATOR_NEWTON_ID in target_ids
     assert SIMULATOR_PYBULLET_ID in target_ids
 
 
@@ -353,6 +354,35 @@ def test_workspace_check_module_command_accepts_explicit_frame_map(tmp_path) -> 
     assert command[command.index("--frame-map") + 1] == "identity"
 
 
+def test_newton_check_uses_external_interpreter_and_requires_a_step(monkeypatch, tmp_path) -> None:
+    from backend.scripts import simulator_workspace_check
+    from backend.services.simulator_adapters.newton import NewtonPlugin
+
+    class Prepared:
+        workspace_dir = tmp_path
+        world_package_path = tmp_path / "world-package.json"
+        robot_urdf_path = tmp_path / "robot.urdf"
+
+    monkeypatch.setattr(NewtonPlugin, "prepare_workspace_package", lambda self, request: Prepared())
+    monkeypatch.setenv("STUDIO_NEWTON_PYTHON", "/opt/newton/bin/python")
+    command = WORKSPACE_TARGETS[SIMULATOR_NEWTON_ID].prepare(
+        build_demo_workspace_request(),
+        expectations=WorkspaceExpectations(object_count=3, camera_count=3, duration_sec=0.02),
+    )
+    assert command.expected_report_path == tmp_path / "artifacts" / "report.json"
+    assert "newton_step=1" in command.extra_expected_markers
+
+    def check_args(args, **kwargs):
+        assert args[0] == "/opt/newton/bin/python"
+        assert "--no-viewer" in args
+        raise RuntimeError("checked")
+
+    monkeypatch.setattr(simulator_workspace_check, "build_simulator_workspace_env", lambda *args, **kwargs: {})
+    monkeypatch.setattr(simulator_workspace_check.subprocess, "run", check_args)
+    with pytest.raises(RuntimeError, match="checked"):
+        simulator_workspace_check._run_workspace_command(command, timeout_sec=60)
+
+
 def test_genesis_workspace_check_requests_viewer_and_camera_artifacts(monkeypatch, tmp_path) -> None:
     request = build_demo_workspace_request()
 
@@ -362,10 +392,10 @@ def test_genesis_workspace_check_requests_viewer_and_camera_artifacts(monkeypatc
         robot_urdf_path = tmp_path / "robot.urdf"
 
     monkeypatch.setattr(
-        "backend.scripts.simulator_workspace_check.prepare_genesis_workspace",
+        "backend.services.simulator_adapters.genesis.prepare_genesis_workspace",
         lambda _request: _Prepared(),
     )
-    command = _prepare_genesis_command(
+    command = WORKSPACE_TARGETS[SIMULATOR_GENESIS_ID].prepare(
         request,
         expectations=WorkspaceExpectations(
             object_count=3,
@@ -450,10 +480,10 @@ def test_pybullet_workspace_check_requests_camera_artifacts(monkeypatch, tmp_pat
         robot_urdf_path = tmp_path / "robot.urdf"
 
     monkeypatch.setattr(
-        "backend.scripts.simulator_workspace_check.prepare_pybullet_workspace",
+        "backend.services.simulator_adapters.pybullet.prepare_pybullet_workspace",
         lambda _request: _Prepared(),
     )
-    command = _prepare_pybullet_command(
+    command = WORKSPACE_TARGETS[SIMULATOR_PYBULLET_ID].prepare(
         request,
         expectations=WorkspaceExpectations(
             object_count=3,
@@ -483,10 +513,10 @@ def test_pybullet_workspace_check_carries_expected_joint_positions(monkeypatch, 
         robot_urdf_path = tmp_path / "robot.urdf"
 
     monkeypatch.setattr(
-        "backend.scripts.simulator_workspace_check.prepare_pybullet_workspace",
+        "backend.services.simulator_adapters.pybullet.prepare_pybullet_workspace",
         lambda _request: _Prepared(),
     )
-    command = _prepare_pybullet_command(
+    command = WORKSPACE_TARGETS[SIMULATOR_PYBULLET_ID].prepare(
         request,
         expectations=WorkspaceExpectations(
             object_count=3,

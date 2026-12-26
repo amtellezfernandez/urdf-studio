@@ -305,10 +305,14 @@ export function buildIsaacSimDeployment(host, reasons) {
 }
 
 export function buildNewtonDeployment(host) {
-  return buildPlannedDeployment({
-    accelerator: hasNvidiaCuda(host) ? 'cuda-planned' : 'cpu-planned',
-    profile: 'planned',
-    notes: ['Newton deployment will be enabled when the workspace adapter exists.'],
+  const cuda = hasNvidiaCuda(host);
+  return buildPythonDeployment({
+    accelerator: cuda ? 'cuda' : 'cpu',
+    profile: 'physics-headless',
+    gpu: cuda ? DEPLOYMENT_GPU.cuda : DEPLOYMENT_GPU.cpu,
+    display: DEPLOYMENT_DISPLAY.none,
+    env: {},
+    notes: ['Newton runs headless through Warp with CPU fallback.'],
   });
 }
 

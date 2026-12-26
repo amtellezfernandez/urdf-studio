@@ -16,12 +16,14 @@ from backend.models.simulator_runtime import (
     SIMULATOR_MJLAB_ID,
     SIMULATOR_MUJOCO_ID,
     SIMULATOR_MJX_ID,
+    SIMULATOR_NEWTON_ID,
     SIMULATOR_PYBULLET_ID,
     SimulatorId,
     SimulatorRuntimeStatus,
     SimulatorWorkspacePrepareRequest,
 )
-from backend.services.simulator_adapters import get_simulator_runtime_status
+from backend.services.simulator_adapters import get_plugin, get_simulator_runtime_status
+from backend.services.simulator_adapters.base import simulator_python_override
 from backend.services.simulator_adapters.blender import prepare_blender_workspace_package
 from backend.services.simulator_adapters.blender_runtime import resolve_blender_executable
 from backend.services.simulator_adapters.blender_saved_session import (
@@ -37,15 +39,12 @@ from backend.services.simulator_adapters.blender_workspace import (
 from backend.services.simulator_adapters.blender_edit_session import (
     validate_blender_edit_session_artifact,
 )
-from backend.services.simulator_adapters.genesis import prepare_genesis_workspace
 from backend.services.simulator_adapters.mujoco import PreparedMujocoWorkspace, prepare_mujoco_workspace
 from backend.services.simulator_adapters.params import (
     BLENDER_WORKSPACE_PROCESS_PARAMS,
-    GENESIS_WORKSPACE_PROCESS_PARAMS,
     MJLAB_WORKSPACE_PROCESS_PARAMS,
     MJX_WORKSPACE_PROCESS_PARAMS,
     MUJOCO_WORKSPACE_PROCESS_PARAMS,
-    PYBULLET_WORKSPACE_PROCESS_PARAMS,
     SimulatorWorkspaceProcessParams,
 )
 from backend.services.simulator_adapters.workspace_check_spec import (
@@ -53,10 +52,6 @@ from backend.services.simulator_adapters.workspace_check_spec import (
     WorkspaceTarget,
     _module_command,
     _prepare_direct_urdf_command,
-)
-from backend.services.simulator_adapters.pybullet import prepare_pybullet_workspace
-from backend.services.simulator_adapters.workspace_package import (
-    PreparedSimulatorWorkspace,
 )
 from backend.services.simulator_adapters.workspace_parity import (
     WORKSPACE_PARITY_ID,
@@ -217,73 +212,6 @@ def _selected_simulator_ids_from_args(args: argparse.Namespace) -> tuple[Simulat
         if simulator_id not in selected_ids:
             selected_ids.append(simulator_id)
     return tuple(selected_ids)
-
-
-def _prepare_genesis_command(
-    request: SimulatorWorkspacePrepareRequest,
-    expectations: WorkspaceExpectations,
-) -> PreparedWorkspaceCommand:
-    prepared = prepare_genesis_workspace(request)
-    screenshot_dir = prepared.workspace_dir / "artifacts"
-    camera_screenshot_dir = screenshot_dir / "cameras"
-    sensor_screenshot_dir = screenshot_dir / "sensors"
-    report_path = screenshot_dir / "report.json"
-    return _prepare_direct_urdf_command(
-        prepared,
-        simulator_id=SIMULATOR_GENESIS_ID,
-        workspace_process=GENESIS_WORKSPACE_PROCESS_PARAMS,
-        object_marker=f"primitives={expectations.object_count}",
-        camera_log_marker=f"attached_cameras={expectations.camera_count}",
-        extra_expected_markers=(
-            f"camera_screenshots={expectations.camera_count}",
-            f"observation_cameras={expectations.camera_count}",
-            f"sensor_reads={expectations.camera_count}",
-            f"sensor_screenshots={expectations.camera_count}",
-            "merge_fixed_links=True",
-        ),
-        extra_args=(
-            "--screenshot",
-            str(screenshot_dir / "viewer.png"),
-            "--camera-screenshot-dir",
-            str(camera_screenshot_dir),
-            "--sensor-screenshot-dir",
-            str(sensor_screenshot_dir),
-        ),
-        expectations=expectations,
-        expected_image_paths=(screenshot_dir / "viewer.png",),
-        expected_image_dirs=(
-            (camera_screenshot_dir, expectations.camera_count),
-            (sensor_screenshot_dir, expectations.camera_count),
-        ),
-        expected_report_path=report_path,
-        expected_report_artifact_file_keys=("viewer_screenshot",),
-        expected_report_artifact_dir_keys=("camera_screenshot_dir", "sensor_screenshot_dir"),
-    )
-
-
-def _prepare_pybullet_command(
-    request: SimulatorWorkspacePrepareRequest,
-    expectations: WorkspaceExpectations,
-) -> PreparedWorkspaceCommand:
-    prepared = prepare_pybullet_workspace(request)
-    screenshot_dir = prepared.workspace_dir / "artifacts"
-    camera_screenshot_dir = screenshot_dir / "cameras"
-    report_path = screenshot_dir / "report.json"
-    return _prepare_direct_urdf_command(
-        prepared,
-        simulator_id=SIMULATOR_PYBULLET_ID,
-        workspace_process=PYBULLET_WORKSPACE_PROCESS_PARAMS,
-        object_marker=f"world_objects={expectations.object_count}",
-        extra_expected_markers=(f"camera_screenshots={expectations.camera_count}",),
-        extra_args=(
-            "--camera-screenshot-dir",
-            str(camera_screenshot_dir),
-        ),
-        expected_image_dirs=((camera_screenshot_dir, expectations.camera_count),),
-        expectations=expectations,
-        expected_report_path=report_path,
-        expected_report_artifact_dir_keys=("camera_screenshot_dir",),
-    )
 
 
 def _prepare_mujoco_command(
@@ -468,11 +396,7 @@ def _prepare_blender_command(
 
 
 WORKSPACE_TARGETS: dict[SimulatorId, WorkspaceTarget] = {
-    SIMULATOR_GENESIS_ID: WorkspaceTarget(
-        simulator_id=SIMULATOR_GENESIS_ID,
-        label="Genesis",
-        prepare=_prepare_genesis_command,
-    ),
+    SIMULATOR_GENESIS_ID: get_plugin(SIMULATOR_GENESIS_ID).as_workspace_target(),
     SIMULATOR_MJLAB_ID: WorkspaceTarget(
         simulator_id=SIMULATOR_MJLAB_ID,
         label="MJLab",
@@ -497,11 +421,8 @@ WORKSPACE_TARGETS: dict[SimulatorId, WorkspaceTarget] = {
         prepare=_prepare_mjx_command,
         include_in_parity=False,
     ),
-    SIMULATOR_PYBULLET_ID: WorkspaceTarget(
-        simulator_id=SIMULATOR_PYBULLET_ID,
-        label="PyBullet",
-        prepare=_prepare_pybullet_command,
-    ),
+    SIMULATOR_NEWTON_ID: get_plugin(SIMULATOR_NEWTON_ID).as_workspace_target(),
+    SIMULATOR_PYBULLET_ID: get_plugin(SIMULATOR_PYBULLET_ID).as_workspace_target(),
     SIMULATOR_BLENDER_ID: WorkspaceTarget(
         simulator_id=SIMULATOR_BLENDER_ID,
         label="Blender",
@@ -528,8 +449,13 @@ def _run_workspace_command(
     *,
     timeout_sec: float,
 ) -> tuple[bool, str]:
+    args = command.command
+    if command.expected_simulator_id and args[0] == sys.executable:
+        override = simulator_python_override(command.expected_simulator_id)
+        if override:
+            args = [override, *args[1:]]
     process = subprocess.run(
-        command.command,
+        args,
         cwd=BASE_DIR,
         capture_output=True,
         text=True,

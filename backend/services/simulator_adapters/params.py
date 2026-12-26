@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
 from backend.core.paths import BASE_DIR
-from backend.models.simulator_runtime import SimulatorId
+from backend.models.simulator_runtime import SimulatorId, SimulatorWorkspaceLaunchMode
 from backend.services.world_layout_transfer_types import WorldLayoutFrameMap
 
 if TYPE_CHECKING:
@@ -26,6 +26,7 @@ class SimulatorWorkspaceProcessParams:
     startup_poll_sec: float = 1.0
     ready_timeout_sec: float = 60.0
     post_ready_grace_sec: float = 1.0
+    launch_mode: SimulatorWorkspaceLaunchMode = "interactive_viewer"
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,15 @@ class MujocoWorkspaceRepairParams:
 
 
 @dataclass(frozen=True)
+class NewtonSceneParams:
+    viewer_step_hz: float
+    sim_dt_sec: float
+    solver_iterations: int
+    enable_self_collision: bool = False
+    ignore_inertial_definitions: bool = True
+
+
+@dataclass(frozen=True)
 class PyBulletSceneParams:
     viewer_step_hz: float
     gravity_xyz: tuple[float, float, float]
@@ -150,7 +160,7 @@ class BlenderSceneParams:
     workspace_mode: str
 
 
-SimulatorSceneParams: TypeAlias = GenesisSceneParams | MujocoSceneParams | PyBulletSceneParams | BlenderSceneParams
+SimulatorSceneParams: TypeAlias = NewtonSceneParams | GenesisSceneParams | MujocoSceneParams | PyBulletSceneParams | BlenderSceneParams
 SimulatorWorkspaceProcessParamsById: TypeAlias = dict[SimulatorId, SimulatorWorkspaceProcessParams]
 SimulatorSceneParamsById: TypeAlias = dict[SimulatorId, SimulatorSceneParams]
 
@@ -194,6 +204,14 @@ MJX_WORKSPACE_PROCESS_PARAMS = SimulatorWorkspaceProcessParams(
     module_name="backend.scripts.mjx_workspace_prepare",
     log_name="mjx.log",
     ready_log_marker="[mjx-workspace] workspace ready.",
+)
+NEWTON_WORKSPACE_PROCESS_PARAMS = SimulatorWorkspaceProcessParams(
+    workspace_root=BASE_DIR / ".cache" / "simulator-workspaces" / "newton",
+    module_name="backend.scripts.newton_workspace_prepare",
+    log_name="newton.log",
+    ready_log_marker="[newton-workspace] workspace ready.",
+    launch_mode="headless_check",
+    ready_timeout_sec=180.0,
 )
 PYBULLET_WORKSPACE_PROCESS_PARAMS = SimulatorWorkspaceProcessParams(
     workspace_root=BASE_DIR / ".cache" / "simulator-workspaces" / "pybullet",
@@ -272,6 +290,11 @@ MUJOCO_WORKSPACE_REPAIR_PARAMS = MujocoWorkspaceRepairParams(
     min_inertial_mass=1e-9,
     min_inertia_diagonal=1e-12,
     inertia_shift_attempts=12,
+)
+NEWTON_SCENE_PARAMS = NewtonSceneParams(
+    viewer_step_hz=60.0,
+    sim_dt_sec=1.0 / 120.0,
+    solver_iterations=8,
 )
 PYBULLET_SCENE_PARAMS = PyBulletSceneParams(
     viewer_step_hz=60.0,

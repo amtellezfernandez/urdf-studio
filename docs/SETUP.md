@@ -162,6 +162,7 @@ npm run start -- --help
 | `npm run team` | Start a trusted-network team session |
 | `npm run release:check` | Run release-readiness checks |
 | `npm run simulator:workspace:check` | Headlessly prepare the demo workspace in installed transfer targets |
+| `npm run simulator:workspace:check:fixtures:strict` | Require every workspace runtime for all five fixtures |
 | `npm run simulator:workspace:check:fixtures` | Validate demo, Studio Y-up, mesh-asset, hidden-object, and Xacro-source transfer fixtures |
 | `npm run simulator:blender:check` | Strictly validate the local Blender runtime and camera renders |
 | `npm run simulator:blender:check:fixtures` | Strictly validate Blender across all transfer fixtures |
@@ -173,6 +174,13 @@ Validate the Blender transfer contract without requiring Blender to be installed
 
 ```bash
 npm run simulator:workspace:check -- blender --artifact-only
+```
+
+Newton runs headless. Install `newton[importers]`, `yourdfpy`, `trimesh` and `pydantic` in the simulator Python environment.
+For a separate environment, set `STUDIO_NEWTON_PYTHON` to its Python executable before starting Studio or running the checks.
+
+```sh
+npm run simulator:workspace:check -- newton --fixture demo
 ```
 
 Validate the local Blender runtime strictly:

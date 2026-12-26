@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -32,14 +31,14 @@ from backend.services.scenario_loader import (
     load_scenario_world,
 )
 from backend.services.scenario_runtime.randomization import sample_episode_manifests
+from backend.services.simulator_adapters.base import simulator_python_override
 
 SCENARIO_RUN_BACKENDS = ("mujoco", "genesis")
 _WORKER_TIMEOUT_S = 1800
 
 
 def _worker_python(sim: str) -> str:
-    override = os.environ.get(f"STUDIO_{sim.upper()}_PYTHON", "").strip()
-    return override or sys.executable
+    return simulator_python_override(sim) or sys.executable
 
 
 def _run_worker(

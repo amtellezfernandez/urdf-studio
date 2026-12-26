@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from backend.models.simulator_runtime import (
     SIMULATOR_ISAACSIM_ID,
-    SIMULATOR_NEWTON_ID,
     SIMULATOR_ROBOSPLATTER_ID,
     SIMULATOR_SAPIEN2_ID,
     SIMULATOR_SAPIEN3_ID,
@@ -33,14 +32,6 @@ class IsaacSimPlugin(SimulatorPlugin):
     robot_asset_format = "usd"
     transfer_strategy = "planned"
     dependencies = (SimulatorDependencySpec(name="isaacsim", import_name="isaacsim"),)
-
-
-class NewtonPlugin(SimulatorPlugin):
-    simulator_id = SIMULATOR_NEWTON_ID
-    label = "Newton"
-    robot_asset_format = "mjcf"
-    transfer_strategy = "planned"
-    dependencies = (SimulatorDependencySpec(name="newton", import_name="newton"),)
 
 
 class RoboSplatterPlugin(SimulatorPlugin):

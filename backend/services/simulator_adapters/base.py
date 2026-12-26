@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 import subprocess
 from typing import Callable, Protocol
 
@@ -43,6 +44,10 @@ class SimulatorAdapter(Protocol):
 
     def runtime_status(self) -> SimulatorRuntimeStatus:
         ...
+
+
+def simulator_python_override(simulator_id: str) -> str | None:
+    return os.environ.get(f"STUDIO_{simulator_id.upper()}_PYTHON", "").strip() or None
 
 
 def is_python_module_available(import_name: str) -> bool:

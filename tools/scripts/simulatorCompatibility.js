@@ -280,10 +280,10 @@ function evaluateIsaacSim(host) {
 function evaluateNewton(host) {
   return createTarget({
     id: 'newton',
-    setupMode: SIMULATOR_SETUP_MODES.planned,
+    setupMode: SIMULATOR_SETUP_MODES.external,
     managedInstall: false,
     deployment: buildNewtonDeployment(host),
-    reasons: ['URDF Studio does not ship a Newton workspace adapter yet.'],
+    warnings: ['Install newton[importers], yourdfpy, trimesh and pydantic in the simulator Python environment.'],
   });
 }
 

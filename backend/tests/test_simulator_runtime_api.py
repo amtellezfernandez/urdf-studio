@@ -494,7 +494,7 @@ def test_simulator_registry_declares_transfer_policy_for_each_backend() -> None:
         "sapien2": "urdf",
         "sapien3": "urdf",
         "isaacsim": "usd",
-        "newton": "mjcf",
+        "newton": "urdf",
         "blender": "native",
         "robosplatter": "native",
     }
@@ -1237,7 +1237,6 @@ def test_non_workspace_target_simulators_are_registered_but_not_openable() -> No
         "sapien2",
         "sapien3",
         "isaacsim",
-        "newton",
         "robosplatter",
     ]
 

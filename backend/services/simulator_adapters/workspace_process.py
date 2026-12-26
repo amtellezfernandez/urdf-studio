@@ -9,9 +9,11 @@ from pathlib import Path
 from backend.core.paths import BASE_DIR
 from backend.models.simulator_runtime import (
     SimulatorRuntimeSpec,
+    SimulatorWorkspaceLaunchMode,
     SimulatorWorkspacePrepareResponse,
 )
 from backend.services.simulator_adapters import simulator_acceleration
+from backend.services.simulator_adapters.base import simulator_python_override
 from backend.services.simulator_adapters.simulator_acceleration import SimulatorEnvironment
 from backend.services.simulator_adapters.workspace_package import (
     PreparedSimulatorWorkspace,
@@ -208,6 +210,7 @@ def _attach_workspace_process_or_raise_cancelled(
 
 def build_workspace_process_command(
     *,
+    simulator_id: str | None = None,
     workspace_process: SimulatorWorkspaceProcessParams,
     world_package_path: Path,
     simulator_asset_flag: str,
@@ -215,7 +218,7 @@ def build_workspace_process_command(
     extra_simulator_args: Sequence[str] = (),
 ) -> list[str]:
     return [
-        sys.executable,
+        (simulator_python_override(simulator_id) if simulator_id else None) or sys.executable,
         "-u",
         "-m",
         workspace_process.module_name,
@@ -294,6 +297,7 @@ def start_workspace_process_until_ready(
 
 def build_workspace_prepare_response(
     *,
+    launch_mode: SimulatorWorkspaceLaunchMode = "interactive_viewer",
     runtime_spec: SimulatorRuntimeSpec,
     prepared: PreparedSimulatorWorkspace,
     process: subprocess.Popen,
@@ -306,7 +310,7 @@ def build_workspace_prepare_response(
         started=True,
         pid=process.pid,
         command=list(command),
-        launch_mode="interactive_viewer",
+        launch_mode=launch_mode,
         log_path=str(log_path),
         world_package_path=str(prepared.world_package_path),
         robot_urdf_path=str(prepared.robot_urdf_path),
@@ -325,6 +329,7 @@ def build_workspace_prepare_response(
 
 def finalize_workspace_prepare_response(
     *,
+    launch_mode: SimulatorWorkspaceLaunchMode = "interactive_viewer",
     runtime_spec: SimulatorRuntimeSpec,
     prepared: PreparedSimulatorWorkspace,
     process: subprocess.Popen,
@@ -334,6 +339,7 @@ def finalize_workspace_prepare_response(
 ) -> SimulatorWorkspacePrepareResponse:
     try:
         return build_workspace_prepare_response(
+            launch_mode=launch_mode,
             runtime_spec=runtime_spec,
             prepared=prepared,
             process=process,
@@ -363,6 +369,7 @@ def start_prepared_workspace_process(
     resolved_simulator_label = simulator_label or runtime_spec.label
     log_path = prepared.workspace_dir / workspace_process.log_name
     command = build_workspace_process_command(
+        simulator_id=runtime_spec.simulator_id,
         workspace_process=workspace_process,
         world_package_path=prepared.world_package_path,
         simulator_asset_flag=simulator_asset_flag,
@@ -380,6 +387,7 @@ def start_prepared_workspace_process(
         launch_id=launch_id,
     )
     return finalize_workspace_prepare_response(
+        launch_mode=workspace_process.launch_mode,
         runtime_spec=runtime_spec,
         prepared=prepared,
         process=process,

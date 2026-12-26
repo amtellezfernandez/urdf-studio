@@ -41,6 +41,7 @@ _BUILTIN_PLUGIN_MODULES = (
     "backend.services.simulator_adapters.mjx",
     "backend.services.simulator_adapters.pybullet",
     "backend.services.simulator_adapters.blender",
+    "backend.services.simulator_adapters.newton",
     "backend.services.simulator_adapters.planned_simulators",
 )
 

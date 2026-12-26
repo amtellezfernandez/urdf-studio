@@ -251,7 +251,8 @@ test('compatibility catches simulator-specific Python and lifecycle constraints'
   assert.equal(report.targets.sapien2.compatible, false);
   assert.match(report.targets.sapien2.reasons.join(' '), /Python 3\.7-3\.11/);
   assert.equal(report.targets.newton.installable, false);
-  assert.match(report.targets.newton.reasons.join(' '), /does not ship/);
+  assert.equal(report.targets.newton.setupMode, 'external');
+  assert.equal(report.targets.newton.deployment.display, 'none');
 });
 
 test('compatibility summary separates managed setup from external and planned targets', () => {

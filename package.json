@@ -53,6 +53,7 @@
     "world:layout:transfer:check": "sh -c 'if [ -x .venv/bin/python3 ]; then .venv/bin/python3 -m backend.scripts.world_layout_transfer_check \"$@\"; else python3 -m backend.scripts.world_layout_transfer_check \"$@\"; fi' --",
     "simulator:workspace:check": "sh -c 'if [ -x .venv/bin/python3 ]; then .venv/bin/python3 -m backend.scripts.simulator_workspace_check \"$@\"; else python3 -m backend.scripts.simulator_workspace_check \"$@\"; fi' --",
     "simulator:workspace:check:fixtures": "npm run simulator:workspace:check -- --fixture demo && npm run simulator:workspace:check -- --fixture studio-y-up-axis && npm run simulator:workspace:check -- --fixture mesh-asset && npm run simulator:workspace:check -- --fixture hidden-object && npm run simulator:workspace:check -- --fixture xacro-source",
+    "simulator:workspace:check:fixtures:strict": "URDF_STUDIO_REQUIRE_SIMULATOR_WORKSPACE=1 npm run simulator:workspace:check:fixtures",
     "simulator:compatibility": "node tools/scripts/simulatorCompatibilityCli.js",
     "simulator:container:build": "node tools/scripts/simulatorContainerBuild.js",
     "simulator:container:plan": "node tools/scripts/simulatorContainerPlan.js",

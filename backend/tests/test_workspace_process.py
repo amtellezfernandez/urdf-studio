@@ -9,6 +9,7 @@ from backend.services.simulator_adapters import workspace_process
 from backend.services.ilu_urdf import BundleMeshAssetsResult
 from backend.models.simulator_runtime import SimulatorRuntimeSpec, SimulatorTransferSpec
 from backend.services.simulator_adapters.params import (
+    NEWTON_WORKSPACE_PROCESS_PARAMS,
     PYBULLET_WORKSPACE_PROCESS_PARAMS,
     WORKSPACE_LAUNCH_FRAME_MAP,
 )
@@ -69,6 +70,19 @@ def test_build_workspace_process_command_uses_expected_launch_shape(tmp_path: Pa
         tmp_path / "artifacts" / "cameras"
     )
     assert command[command.index("--frame-map") + 1] == WORKSPACE_LAUNCH_FRAME_MAP
+
+
+def test_newton_launch_uses_external_interpreter(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("STUDIO_NEWTON_PYTHON", "/opt/newton/bin/python")
+    command = build_workspace_process_command(
+        simulator_id="newton",
+        workspace_process=NEWTON_WORKSPACE_PROCESS_PARAMS,
+        world_package_path=tmp_path / "world-package.json",
+        simulator_asset_flag="--robot-urdf",
+        simulator_asset_path=tmp_path / "robot.urdf",
+    )
+    assert command[0] == "/opt/newton/bin/python"
+    assert NEWTON_WORKSPACE_PROCESS_PARAMS.launch_mode == "headless_check"
 
 
 def test_start_workspace_process_until_ready_removes_workspace_for_pre_cancelled_launch(tmp_path: Path) -> None:

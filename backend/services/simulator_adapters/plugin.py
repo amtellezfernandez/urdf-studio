@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
 from backend.models.simulator_runtime import (
@@ -25,6 +24,7 @@ from backend.services.simulator_adapters.base import (
     SimulatorCapabilityError,
     build_runtime_dependency_statuses,
     format_runtime_dependency_status,
+    simulator_python_override,
 )
 from backend.services.simulator_adapters.params import SimulatorWorkspaceProcessParams
 from backend.services.simulator_adapters.workspace_check_spec import (
@@ -68,10 +68,6 @@ class SimulatorPlugin:
     requires_runtime_for_check: bool = True
     include_in_parity: bool = True
 
-    @property
-    def runtime_override_python_env_var(self) -> str:
-        return f"STUDIO_{self.simulator_id.upper()}_PYTHON"
-
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
         if cls.__dict__.get("_abstract"):
@@ -96,14 +92,10 @@ class SimulatorPlugin:
             layout_round_trip=self.layout_round_trip,
         )
 
-    def _resolve_runtime_override_python(self) -> str | None:
-        override_python = os.environ.get(self.runtime_override_python_env_var, "").strip()
-        return override_python or None
-
     def _runtime_dependencies(self) -> list[SimulatorRuntimeDependency]:
         return build_runtime_dependency_statuses(
             self.dependencies,
-            python_executable=self._resolve_runtime_override_python(),
+            python_executable=simulator_python_override(self.simulator_id),
         )
 
     def _transfer_spec(self) -> SimulatorTransferSpec:

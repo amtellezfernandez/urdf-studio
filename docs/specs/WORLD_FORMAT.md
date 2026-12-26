@@ -261,7 +261,7 @@ What's inconsistent is the other end. Of the 11 registered simulator targets
 | MJLab | implemented | `convert` (urdf → mjcf) |
 | Blender | implemented | `direct` (urdf), `.stl`/`.ply`/`.dae`/`.obj` import |
 | **Isaac Sim (NVIDIA)** | **planned** | usd — no adapter |
-| Newton (NVIDIA) | planned | mjcf — no adapter |
+| Newton (NVIDIA) | headless | urdf |
 | SAPIEN 2 | planned | urdf — no adapter |
 | SAPIEN 3 | planned | urdf — no adapter |
 | RoboSplatter | planned | renderer — no adapter |
