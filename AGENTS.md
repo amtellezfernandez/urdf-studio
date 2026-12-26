@@ -13,6 +13,7 @@ Run the browser checks against a running Studio. Set `STUDIO_URL` for a differen
 | Change | Local check |
 | --- | --- |
 | Regular URDF drafts | `node --test tools/usd-viewer/test-local-urdf-recovery.mjs` |
+| GitHub picker and Go2 recovery (live Unitree repository) | `node --test tools/usd-viewer/test-unitree-go2-recovery.mjs` |
 | Native USD pose and USDZ export | `npm run test:usd:n220` |
 | USD pose layer selection | `npm run test:usd:layer-order` |
 | USD conversion, GLB and Blender rigs | `npm run test:usd:n220-conversion` |
