@@ -174,5 +174,8 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await page.keyboard.press("Control+z");
   await expect.poll(pose).toEqual(saved);
   await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.shoulder, 5);
-  await recover(saved);
+  await page.keyboard.press("Control+y");
+  await expect.poll(pose).toEqual(updated);
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(updated.shoulder, 5);
+  await recover(updated);
 });

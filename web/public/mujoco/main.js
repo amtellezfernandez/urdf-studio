@@ -106,10 +106,12 @@ export class Mujoco {
     this.selectedBody = null;
     const canvas = this.renderer.domElement;
     window.addEventListener("keydown", event => {
-      if (!event.repeat && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === "z" && !this.press && this.params.paused) {
+      const key = event.key.toLowerCase();
+      if (!event.repeat && !event.altKey && (event.ctrlKey || event.metaKey) &&
+          (key === "z" || key === "y") && !this.press && this.params.paused) {
         event.preventDefault();
-        window.parent.postMessage({ type: "MJCF_UNDO_DRAG" }, window.location.origin);
+        const type = key === "y" || event.shiftKey ? "MJCF_REDO_DRAG" : "MJCF_UNDO_DRAG";
+        window.parent.postMessage({ type }, window.location.origin);
       }
     });
     canvas.addEventListener("pointerdown", event => {

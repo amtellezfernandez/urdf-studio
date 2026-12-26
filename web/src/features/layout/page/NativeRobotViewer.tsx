@@ -40,10 +40,10 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
   const viewerValues = useRef<Record<string, number> | null>(null);
-  const { record, undo } = useJointDragUndo(source.format === "MJCF" ? source : null, (path, before, after) => {
+  const { record, apply } = useJointDragUndo(source.format === "MJCF" ? source : null, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
-    if (state.jointValues[path] !== after || !state.structure?.joints.some(joint => joint.path === path)) return false;
-    state.setJointValue(path, before);
+    if (state.jointValues[path] !== expected || !state.structure?.joints.some(joint => joint.path === path)) return false;
+    state.setJointValue(path, target);
     state.selectPath(path);
     return true;
   });
@@ -61,7 +61,8 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     const handleMessage = (event: MessageEvent): void => {
       if (event.source !== frameRef.current?.contentWindow) return;
-      if (source.format === "MJCF" && event.data?.type === "MJCF_UNDO_DRAG") undo();
+      if (source.format === "MJCF" && event.data?.type === "MJCF_UNDO_DRAG") apply(false);
+      if (source.format === "MJCF" && event.data?.type === "MJCF_REDO_DRAG") apply(true);
       if (source.format === "MJCF" && event.data?.type === "MJCF_DRAG_END") {
         const { path, before, after } = event.data;
         const state = useNativeRobotStructureStore.getState();
@@ -110,7 +111,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, record, undo]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, record, apply]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

@@ -163,5 +163,8 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await page.keyboard.press("Control+z");
   await expect.poll(wristPose).toEqual(saved);
   await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.angle, 5);
-  await recover(saved);
+  await page.keyboard.press("Control+Shift+z");
+  await expect.poll(wristPose).toEqual(updated);
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(updated.angle, 5);
+  await recover(updated);
 });
