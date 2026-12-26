@@ -51,6 +51,7 @@ const JointListItemBase = ({
   effortLimit = null,
   compact = false,
 }: JointListItemProps) => {
+  const linear = jointInfo?.type === "prismatic";
   const storeJointValue = useJointStore(
     useCallback((s) => s.jointValues[jointName] ?? 0, [jointName])
   );
@@ -98,6 +99,8 @@ const JointListItemBase = ({
     clampLower,
     clampUpper,
     disabled: isFixedJoint,
+    linear,
+    useViewer: currentValue === undefined,
     displayMax: max,
     displayMin: min,
     onValueChange,
@@ -181,17 +184,17 @@ const JointListItemBase = ({
           ref={valueDisplayRef}
           tabIndex={isFixedJoint ? -1 : 0}
           role="spinbutton"
-          aria-label="Joint angle"
+          aria-label={linear ? "Joint position" : "Joint angle"}
           aria-valuemin={
             Number.isFinite(clampLower)
-              ? angleUnit === "deg"
+              ? !linear && angleUnit === "deg"
                 ? (clampLower as number) * RAD_TO_DEG
                 : (clampLower as number)
               : undefined
           }
           aria-valuemax={
             Number.isFinite(clampUpper)
-              ? angleUnit === "deg"
+              ? !linear && angleUnit === "deg"
                 ? (clampUpper as number) * RAD_TO_DEG
                 : (clampUpper as number)
               : undefined
@@ -199,14 +202,15 @@ const JointListItemBase = ({
           aria-valuenow={angleDisplayValue}
           className={cn("blender-number min-w-0", metricValueClassName)}
           style={{ color: valueColor }}
-          title={`Angle ${angleDisplay}${angleUnit === "deg" ? " deg" : " rad"}`}
+          title={`${jointName}: ${angleDisplay} ${linear ? "m" : angleUnit}. Drag to adjust, Shift for fine adjustment, Alt-click to reset.`}
           onFocus={() => setIsValueFocused(true)}
           onBlur={() => setIsValueFocused(false)}
+          onClick={event => event.stopPropagation()}
           onMouseDown={handleValueMouseDown}
           onWheel={handleValueWheel}
           onKeyDown={handleValueKeyDown}
         >
-          <span className={metricLabelClassName}>Angle</span>
+          <span className={metricLabelClassName}>{linear ? "Pos" : "Angle"}</span>
           {angleDisplay}
         </span>
         <span

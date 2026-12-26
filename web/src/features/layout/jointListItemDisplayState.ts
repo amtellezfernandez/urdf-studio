@@ -75,7 +75,7 @@ export const resolveJointListItemDisplayState = ({
   resolvedValue,
 }: ResolveJointListItemDisplayStateArgs): JointListItemDisplayState => {
   const isFixedJoint = jointInfo?.type === "fixed";
-  const angleDisplayValue = angleUnit === "deg" ? resolvedValue * RAD_TO_DEG : resolvedValue;
+  const angleDisplayValue = jointInfo?.type !== "prismatic" && angleUnit === "deg" ? resolvedValue * RAD_TO_DEG : resolvedValue;
   const angleDisplay = angleDisplayValue.toFixed(JOINT_LIST_ITEM_PARAMS.angleDisplayPrecision);
   const velocityDisplay = formatJointMetricValue(jointInfo?.velocity);
   const effortDisplay = formatJointMetricValue(effortLimit);

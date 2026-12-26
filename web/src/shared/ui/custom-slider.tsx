@@ -20,6 +20,8 @@ interface CustomSliderProps {
 export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
   ({ label, onDragChange, value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
     const active = React.useRef(false);
+    const grabOffset = React.useRef(0);
+    const grabStart = React.useRef<number | null>(null);
     const [drag, setDrag] = React.useState<{ min: number; max: number; value: number } | null>(null);
     const pending = React.useRef<number | null>(null);
     const frame = React.useRef<number | null>(null);
@@ -56,9 +58,12 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
     const move = (event: React.PointerEvent<HTMLDivElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
       if (!rect.width || upper <= lower) return;
-      const ratio = clampNumber((event.clientX - rect.left) / rect.width, 0, 1);
+      if (event.clientX === grabStart.current) return;
+      grabStart.current = null;
+      const ratio = clampNumber((event.clientX - grabOffset.current - rect.left) / rect.width, 0, 1);
       const next = ratio === 0 ? lower : ratio === 1 ? upper :
         clampNumber(Math.round((lower + ratio * (upper - lower)) / step) * step, lower, upper);
+      if (next === current) return;
       setDrag({ min: lower, max: upper, value: next });
       pending.current = next;
       if (frame.current === null) frame.current = requestAnimationFrame(flush);
@@ -97,14 +102,19 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
           };
           if (values[event.key] === undefined) return;
           event.preventDefault();
-          onValueChange([clampNumber(values[event.key], lower, upper)]);
+          onValueChange([clampNumber(Number(values[event.key].toPrecision(12)), lower, upper)]);
         }}
         onPointerDown={event => {
-          if (disabled || event.button !== 0 || !event.isPrimary) return;
+          if (disabled || active.current || event.button !== 0 || !event.isPrimary) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          const offset = event.clientX - rect.left - rect.width * clampedPercentage / 100;
+          grabStart.current = Math.abs(offset) <= 6 ? event.clientX : null;
+          grabOffset.current = grabStart.current !== null ? offset : 0;
           event.currentTarget.setPointerCapture(event.pointerId);
           active.current = true;
           onDragChange?.(true);
-          move(event);
+          if (grabStart.current === null) move(event);
+          else setDrag({ min: lower, max: upper, value: current });
         }}
         onPointerMove={event => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) move(event);

@@ -30,6 +30,7 @@ type FlatJointBrowserViewProps = StructureGroupDragHandlers & {
   jointEffortLimits: Record<string, number | undefined>;
   jointLimits: JointLimits;
   onJointHover?: (jointName: string | null) => void;
+  onJointChange?: (jointName: string, value: number) => void;
   onJointSelect: (jointName: string) => void;
   onToggleJointSectionCollapse: (sectionId: string) => void;
   onVisibilityToggle: (jointName: string) => void;
@@ -55,6 +56,7 @@ export const FlatJointBrowserView = ({
   jointEffortLimits,
   jointLimits,
   onJointHover,
+  onJointChange,
   onJointSelect,
   onStructureDragEnd,
   onStructureDragStart,
@@ -128,7 +130,7 @@ export const FlatJointBrowserView = ({
                 jointName,
                 onClick: () => onJointSelect(jointName),
                 onHover: onJointHover,
-                onValueChange: () => {},
+                onValueChange: (value: number) => onJointChange?.(jointName, value),
                 onVisibilityToggle,
               } as const;
 

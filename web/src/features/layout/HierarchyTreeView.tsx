@@ -30,6 +30,7 @@ export interface HierarchyTreeViewProps {
   colorJointNames: string[];
   jointEffortLimits: Record<string, number | null>;
   visibleJoints: Set<string>;
+  onJointChange?: (jointName: string, value: number) => void;
   onVisibilityToggle: (jointName: string) => void;
   endEffectorLink?: string | null;
   onMarkAsEndEffector?: (linkName: string | null) => void;
@@ -65,6 +66,7 @@ type HierarchyJointRowProps = {
   jointInfo: JointLimits[string] | undefined;
   jointName: string;
   onSelect: (jointName: string) => void;
+  onJointChange?: (jointName: string, value: number) => void;
   onVisibilityToggle: (jointName: string) => void;
   selectedJoint?: string | null;
   structureLabel: string | null;
@@ -84,6 +86,7 @@ type HierarchyTreeBranchProps = {
   onMarkAsEndEffector?: (linkName: string | null) => void;
   onSelectJoint: (jointName: string) => void;
   onSelectLink: (linkName: string) => void;
+  onJointChange?: (jointName: string, value: number) => void;
   onVisibilityToggle: (jointName: string) => void;
   robot?: URDFRobot | null;
   selectedJoint?: string | null;
@@ -270,6 +273,7 @@ function HierarchyJointRow({
   jointInfo,
   jointName,
   onSelect,
+  onJointChange,
   onVisibilityToggle,
   selectedJoint,
   structureLabel,
@@ -289,7 +293,7 @@ function HierarchyJointRow({
     jointName,
     onClick: () => onSelect(jointName),
     onHover: undefined,
-    onValueChange: () => {},
+    onValueChange: (value: number) => onJointChange?.(jointName, value),
     onVisibilityToggle,
   } as const;
 
@@ -316,6 +320,7 @@ function HierarchyTreeBranch({
   onMarkAsEndEffector,
   onSelectJoint,
   onSelectLink,
+  onJointChange,
   onVisibilityToggle,
   robot,
   selectedJoint,
@@ -415,6 +420,7 @@ function HierarchyTreeBranch({
                 jointInfo={jointLimits[joint.jointName]}
                 jointName={joint.jointName}
                 onSelect={onSelectJoint}
+                onJointChange={onJointChange}
                 onVisibilityToggle={onVisibilityToggle}
                 selectedJoint={selectedJoint}
                 structureLabel={structureLabels.jointByName[joint.jointName] ?? null}
@@ -433,6 +439,7 @@ function HierarchyTreeBranch({
               jointLimits={jointLimits}
               linkName={joint.childLink}
               onMarkAsEndEffector={onMarkAsEndEffector}
+              onJointChange={onJointChange}
               onSelectJoint={onSelectJoint}
               onSelectLink={onSelectLink}
               onVisibilityToggle={onVisibilityToggle}
@@ -465,6 +472,7 @@ export const HierarchyTreeView = React.memo(({
   colorJointNames,
   jointEffortLimits,
   visibleJoints,
+  onJointChange,
   onVisibilityToggle,
   endEffectorLink,
   onMarkAsEndEffector,
@@ -512,6 +520,7 @@ export const HierarchyTreeView = React.memo(({
                 onMarkAsEndEffector={onMarkAsEndEffector}
                 onSelectJoint={selectHierarchyJoint}
                 onSelectLink={selectHierarchyLink}
+                onJointChange={onJointChange}
                 onVisibilityToggle={onVisibilityToggle}
                 robot={robot}
                 selectedJoint={selectedJoint}

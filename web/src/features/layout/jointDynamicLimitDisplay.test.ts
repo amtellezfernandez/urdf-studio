@@ -104,10 +104,10 @@ describe("resolveJointDynamicLimitDisplayState", () => {
     });
 
     expect(state.velocityLimit).toBe(1);
-    expect(state.velocityDisplay).toBe(57.3);
-    expect(state.velocityMin).toBeCloseTo(0.572957795);
-    expect(state.velocityStep).toBe(0.5);
-    expect(state.velocityUnit).toBe("°/s");
+    expect(state.velocityDisplay).toBe(1);
+    expect(state.velocityMin).toBeCloseTo(0.01);
+    expect(state.velocityStep).toBe(0.05);
+    expect(state.velocityUnit).toBe("m/s");
     expect(state.effortLimit).toBe(3.5);
     expect(state.effortUnit).toBe("N");
   });

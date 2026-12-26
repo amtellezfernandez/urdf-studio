@@ -182,7 +182,7 @@ export const JointControl = ({
   onOriginChange,
   onResetAxis,
   originalAxis,
-  angleUnit = "rad",
+  angleUnit: preferredUnit = "rad",
   onDeleteJoint,
   isDeleted = false,
   onHover,
@@ -201,6 +201,12 @@ export const JointControl = ({
   groupLabel = null,
 }: JointControlProps) => {
   const currentType = jointInfo?.type || JOINT_CONTROL_PARAMS.defaultJointType;
+  const linear = currentType === "prismatic";
+  const angleUnit = linear ? "rad" : preferredUnit;
+  const unit = linear ? "m" : angleUnit;
+  const displayStep = linear ? 0.001 : angleUnit === "deg"
+    ? JOINT_CONTROL_PARAMS.valueInput.degStep
+    : JOINT_CONTROL_PARAMS.valueInput.radStep;
   const isFixedJoint = currentType === "fixed";
 
   const needsLimits = jointTypeNeedsLimits(currentType);
@@ -491,6 +497,8 @@ export const JointControl = ({
     clampLower,
     clampUpper,
     disabled: isFixedJoint,
+    linear,
+    useViewer: currentValue === undefined,
     displayMax: max,
     displayMin: min,
     onValueChange,
@@ -623,7 +631,7 @@ export const JointControl = ({
           alwaysExpanded ? "pt-0" : "pt-1"
         )}>
           {/* Value Slider */}
-          <BlenderPropertyRow label={currentType === "prismatic" ? "Pos" : "Angle"} labelWidth="w-12">
+          <BlenderPropertyRow label={linear ? "Pos" : "Angle"} labelWidth="w-12">
             <div className="flex min-w-0 items-center gap-1">
               <div className="flex-1">
                 <CustomSlider
@@ -637,12 +645,14 @@ export const JointControl = ({
                   }}
                   min={min}
                   max={max}
-                  step={JOINT_CONTROL_PARAMS.valueInput.radStep}
+                  step={angleUnit === "deg" ? displayStep * DEG_TO_RAD : displayStep}
                   disabled={isFixedJoint}
                   jointType={currentType}
                 />
               </div>
+              <span className="text-[9px] text-muted-foreground">{unit}</span>
               <NumberInput
+                key={`${jointName}:${unit}`}
                 value={angleUnit === "deg" ? resolvedValue * RAD_TO_DEG : resolvedValue}
                 onValueChange={(nextDisplayValue) => {
                   if (isFixedJoint) return;
@@ -650,11 +660,10 @@ export const JointControl = ({
                   const clampedValue = clampValue(radValue);
                   onValueChange(clampedValue);
                 }}
-                step={
-                  angleUnit === "deg"
-                    ? JOINT_CONTROL_PARAMS.valueInput.degStep
-                    : JOINT_CONTROL_PARAMS.valueInput.radStep
-                }
+                step={displayStep}
+                precision={linear ? 4 : 3}
+                aria-label={`${jointName} ${linear ? "position" : "angle"} (${unit})`}
+                inputMode="decimal"
                 min={
                   Number.isFinite(clampLower)
                     ? angleUnit === "deg"
@@ -670,7 +679,7 @@ export const JointControl = ({
                     : undefined
                 }
                 compact
-                className="w-12"
+                className="w-16"
                 disabled={isFixedJoint}
               />
             </div>
@@ -764,7 +773,7 @@ export const JointControl = ({
                         }
                         onLimitsChange(nextCommitState.lower, nextCommitState.upper);
                       }}
-                      step={angleUnit === "deg" ? 1 : 0.01}
+                      step={displayStep}
                       compact
                       allowEmpty
                       className="w-full"
@@ -808,7 +817,7 @@ export const JointControl = ({
                         }
                         onLimitsChange(nextCommitState.lower, nextCommitState.upper);
                       }}
-                      step={angleUnit === "deg" ? 1 : 0.01}
+                      step={displayStep}
                       compact
                       allowEmpty
                       className="w-full"

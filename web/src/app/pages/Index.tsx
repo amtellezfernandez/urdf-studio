@@ -877,14 +877,21 @@ const Index = () => {
     setSelectionContext({ vizUrdfContent, availableLinks, urdfAnalysis });
   }, [vizUrdfContent, availableLinks, urdfAnalysis, setSelectionContext]);
 
+  const loadedFile = useRef<File | null>(null);
+  const editedPose = useRef<{ file: File | null; values: Record<string, number> } | null>(null);
   const handleJointChange = useCallback((jointName: string, value: number) => {
+    // The sidebar can accept edits before the lazy viewer finishes loading.
+    if (urdfFile && loadedFile.current !== urdfFile) {
+      if (editedPose.current?.file !== urdfFile) editedPose.current = { file: urdfFile, values: {} };
+      editedPose.current.values[jointName] = value;
+    }
     const timestamp =
       typeof performance !== "undefined" ? performance.now() : Date.now();
     setStoreJointValue(jointName, value, {
       enforceVelocity: false,
       timestamp,
     });
-  }, [setStoreJointValue]);
+  }, [setStoreJointValue, urdfFile]);
 
   const handleIkApplied = useCallback((
     values: Record<string, number>,
@@ -1179,20 +1186,22 @@ const Index = () => {
 
   const handleRobotJointsLoaded = useCallback((joints: string[], angles: Record<string, number>) => {
     const restored = pendingPose.current ?? (convertedWorkspace.current ? useJointStore.getState().jointValues : null);
+    const edits = editedPose.current?.file === urdfFile ? editedPose.current.values : {};
     if (joints.length) pendingPose.current = null;
     const initial = { ...angles };
-    if (restored) {
-      for (const name of joints) {
-        if (Number.isFinite(restored[name])) initial[name] = restored[name];
-      }
+    for (const name of joints) {
+      const value = edits[name] ?? restored?.[name];
+      if (Number.isFinite(value)) initial[name] = value;
     }
+    editedPose.current = null;
+    loadedFile.current = urdfFile;
     startTransition(() => {
       setAvailableJoints(joints);
       setJointValues(initial);
       // Don't automatically select a joint - let user choose what to select
     });
     return initial;
-  }, [setJointValues]);
+  }, [setJointValues, urdfFile]);
 
   const hasRotationChanges = useMemo(
     () => vizUrdfContent !== originalVizUrdfContent,

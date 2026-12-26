@@ -11,6 +11,7 @@ interface NumberInputProps extends Omit<React.ComponentProps<"input">, "type" | 
   max?: number;
   compact?: boolean;
   allowEmpty?: boolean;
+  precision?: number;
 }
 
 export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
@@ -23,23 +24,21 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     className, 
     compact = false,
     allowEmpty = false,
+    precision,
     disabled,
     onBlur: onBlurProp,
     onKeyDown: onKeyDownProp,
     ...props 
   }, ref) => {
-    const [localValue, setLocalValue] = React.useState(
-      value === undefined || Number.isNaN(value) ? "" : String(value)
-    );
+    const formatted = value === undefined || !Number.isFinite(value)
+      ? allowEmpty ? "" : "0"
+      : precision === undefined ? String(value) : String(Number(value.toFixed(precision)));
+    const [localValue, setLocalValue] = React.useState(formatted);
     const inputRef = React.useRef<HTMLInputElement>(null);
 
     React.useEffect(() => {
-      if (value === undefined || Number.isNaN(value)) {
-        setLocalValue(allowEmpty ? "" : "0");
-        return;
-      }
-      setLocalValue(String(value));
-    }, [allowEmpty, value]);
+      setLocalValue(formatted);
+    }, [formatted, value]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       setLocalValue(e.target.value);
@@ -51,19 +50,32 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
         onBlurProp?.(e);
         return;
       }
-      const numValue = parseFloat(localValue);
-      if (!Number.isNaN(numValue)) {
+      const text = localValue.trim().replace(",", ".");
+      const numValue = Number(text);
+      if (text !== "" && Number.isFinite(numValue) && localValue !== formatted) {
         const clampedValue = clampNumberToOptionalBounds(numValue, { min, max });
         onValueChange(clampedValue);
-        setLocalValue(String(clampedValue));
+        setLocalValue(precision === undefined ? String(clampedValue) : String(Number(clampedValue.toFixed(precision))));
       } else {
-        setLocalValue(String(value));
+        setLocalValue(formatted);
       }
       onBlurProp?.(e);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
+      if (e.key === "Escape") {
+        setLocalValue(formatted);
+        e.stopPropagation();
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        const draft = Number(localValue.trim().replace(",", "."));
+        const base = localValue !== formatted && localValue.trim() && Number.isFinite(draft) ? draft : value ?? 0;
+        const delta = (e.key === "ArrowUp" ? step : -step) * (e.shiftKey ? 0.1 : 1);
+        const next = clampNumberToOptionalBounds(Number((base + delta).toPrecision(12)), { min, max });
+        setLocalValue(String(next));
+        onValueChange(next);
+      } else if (e.key === "Enter") {
         e.currentTarget.blur();
       }
       onKeyDownProp?.(e);

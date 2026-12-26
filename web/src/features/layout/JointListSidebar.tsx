@@ -775,7 +775,7 @@ export const JointListSidebar = ({
         previousCollapsedSectionIds: prev,
         knownSectionIds: knownJointSectionIdsRef.current,
         sections: groupedJointsWithCustom,
-        collapseNewSectionsByDefault: true,
+        collapseNewSectionsByDefault: groupedJointsWithCustom.length > 1,
         collapseAllSections: false,
       });
       knownJointSectionIdsRef.current = reconciled.knownSectionIds;
@@ -784,6 +784,17 @@ export const JointListSidebar = ({
         : reconciled.collapsedSectionIds;
     });
   }, [effectiveStructureViewMode, groupedJointsWithCustom]);
+  useEffect(() => {
+    if (effectiveStructureViewMode !== "flat" || !selectedJoint) return;
+    setCollapsedJointSectionIds((prev) => {
+      const next = expandStructureSectionsContainingItem({
+        previousCollapsedSectionIds: prev,
+        sections: groupedJointsWithCustom,
+        itemName: selectedJoint,
+      });
+      return areStringSetsEqual(prev, next) ? prev : next;
+    });
+  }, [effectiveStructureViewMode, groupedJointsWithCustom, selectedJoint]);
   const toggleLinkSectionCollapse = useCallback(
     (sectionId: string) => {
       setCollapsedLinkSectionIds((prev) => toggleStringSetValue(prev, sectionId));
@@ -939,6 +950,7 @@ export const JointListSidebar = ({
                 jointEffortLimits={jointEffortLimits}
                 jointLimits={jointLimits}
                 onJointHover={onJointHover}
+                onJointChange={onJointChange}
                 onJointSelect={selectSidebarJoint}
                 onStructureDragEnd={handleStructureDragEnd}
                 onStructureDragStart={handleStructureDragStart}
@@ -955,6 +967,7 @@ export const JointListSidebar = ({
               />
             ) : (
               <HierarchyJointBrowserView
+                onJointChange={onJointChange}
                 hierarchyTree={hierarchyTree}
                 jointLimits={jointLimits}
                 deletedJoints={deletedJoints}
