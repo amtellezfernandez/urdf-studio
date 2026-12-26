@@ -50,7 +50,7 @@ const buildSha =
   "dev";
 
 const resolveClientApiBaseUrl = (mode: string): string =>
-  mode === "development" ? "/api" : runtimeUrls.apiBaseUrl;
+  mode === "development" || process.env.URDF_STUDIO_PREVIEW === "1" ? "/api" : runtimeUrls.apiBaseUrl;
 
 // In local Vite dev, force frontend API calls through the dev proxy so
 // localhost and 127.0.0.1 differences do not trigger browser CORS failures.
@@ -104,79 +104,87 @@ const createTeamSharingGate = (): Plugin => {
   return {
     name: "urdf-team-sharing-gate",
     enforce: "pre",
-    configureServer(server) {
-      server.httpServer?.prependListener("upgrade", (request, socket) => {
-        if (shouldBlock(request.socket.remoteAddress, request.url)) {
-          socket.write(TEAM_SHARING_UPGRADE_BLOCK_RESPONSE);
-          socket.destroy();
-        }
-      });
-
-      server.middlewares.use((request, response, next) => {
-        if (isTeamSharingControlPath(request.url)) {
-          void handleTeamSharingControlRequest({
-            request,
-            response,
-            remoteAddress: resolveRequestRemoteAddress(request.socket.remoteAddress),
-            state,
-          }).catch((error) => {
-            response.statusCode = 500;
-            response.setHeader("Content-Type", "text/plain; charset=utf-8");
-            response.end(error instanceof Error ? error.message : "Team sharing control failed.");
-          });
-          return;
-        }
-
-        if (shouldBlock(request.socket.remoteAddress, request.url)) {
-          writeTeamSharingBlockedResponse(response);
-          return;
-        }
-
-        next();
-      });
-    },
+    configureServer: configureGate,
+    configurePreviewServer: configureGate,
   };
+
+  function configureGate(server: import("vite").ViteDevServer | import("vite").PreviewServer) {
+    server.httpServer?.prependListener("upgrade", (request, socket) => {
+      if (shouldBlock(request.socket.remoteAddress, request.url)) {
+        socket.write(TEAM_SHARING_UPGRADE_BLOCK_RESPONSE);
+        socket.destroy();
+      }
+    });
+
+    server.middlewares.use((request, response, next) => {
+      if (isTeamSharingControlPath(request.url)) {
+        void handleTeamSharingControlRequest({
+          request,
+          response,
+          remoteAddress: resolveRequestRemoteAddress(request.socket.remoteAddress),
+          state,
+        }).catch((error) => {
+          response.statusCode = 500;
+          response.setHeader("Content-Type", "text/plain; charset=utf-8");
+          response.end(error instanceof Error ? error.message : "Team sharing control failed.");
+        });
+        return;
+      }
+
+      if (shouldBlock(request.socket.remoteAddress, request.url)) {
+        writeTeamSharingBlockedResponse(response);
+        return;
+      }
+
+      next();
+    });
+  }
 };
+
+function blockDisabledProxy(server: import("vite").ViteDevServer | import("vite").PreviewServer) {
+  server.middlewares.use((request, response, next) => {
+    if (!shouldBlockGitHubDevProxyRequest(request.url, { runtimeConfig })) {
+      next();
+      return;
+    }
+    response.statusCode = DISABLED_GITHUB_DEV_PROXY_STATUS_CODE;
+    response.setHeader("Content-Type", "text/plain; charset=utf-8");
+    response.end(DISABLED_GITHUB_DEV_PROXY_MESSAGE);
+  });
+}
 
 const blockDisabledGitHubDevProxy = (): Plugin => ({
   name: "urdf-block-disabled-github-dev-proxy",
-  configureServer(server) {
-    server.middlewares.use((request, response, next) => {
-      if (!shouldBlockGitHubDevProxyRequest(request.url, { runtimeConfig })) {
-        next();
-        return;
-      }
-      response.statusCode = DISABLED_GITHUB_DEV_PROXY_STATUS_CODE;
-      response.setHeader("Content-Type", "text/plain; charset=utf-8");
-      response.end(DISABLED_GITHUB_DEV_PROXY_MESSAGE);
-    });
-  },
+  configureServer: blockDisabledProxy,
+  configurePreviewServer: blockDisabledProxy,
 });
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const clientConfig = createClientConfig(mode);
+  const server = {
+    host: runtimeConfig.web.bindHost,
+    port: runtimeConfig.web.port,
+    strictPort: true,
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "credentialless",
+    },
+    proxy: buildDevServerProxy({ runtimeConfig, runtimeUrls }),
+  };
 
   return {
     root: webRoot,
     base: mode === "demo" ? "/demo/" : undefined,
     cacheDir: path.resolve(rootDir, "node_modules", ".vite", "web"),
+    preview: server,
     server: {
-      host: runtimeConfig.web.bindHost,
-      port: runtimeConfig.web.port,
-      headers: {
-        // The vendored USD/MuJoCo workers use SharedArrayBuffer when available.
-        // credentialless keeps third-party viewer modules loadable while enabling
-        // cross-origin isolation for the native robot viewers.
-        "Cross-Origin-Opener-Policy": "same-origin",
-        "Cross-Origin-Embedder-Policy": "credentialless",
-      },
+      ...server,
       fs: {
         strict: true,
         allow: devServerFileAllowList,
         deny: devServerFileDenyList,
       },
-      proxy: buildDevServerProxy({ runtimeConfig, runtimeUrls }),
       // In WSL2, Windows browsers may enter through either localhost forwarding
       // or the WSL network IP. Let the HMR host follow the browser URL so
       // localhost stays localhost; keep only the client port pinned.

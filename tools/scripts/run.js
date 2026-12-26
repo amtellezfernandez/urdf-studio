@@ -449,6 +449,24 @@ async function main() {
     process.exit(1);
   }
   
+  if (!verbose) {
+    env.URDF_STUDIO_PREVIEW = "1";
+    env.VITE_API_BASE_URL = "/api";
+    log("  Building Studio…", colors.gray);
+    const build = spawnNpm(["run", "build"], { cwd: rootDir, env, stdio: "pipe" });
+    let output = "";
+    const collect = data => { output = (output + data).slice(-12000); };
+    build.stdout.on("data", collect);
+    build.stderr.on("data", collect);
+    await new Promise((resolve, reject) => {
+      build.once("error", reject);
+      build.once("close", code => {
+        if (code === 0) resolve();
+        else reject(new Error(`Studio build failed (${code})\n${output}`));
+      });
+    });
+  }
+
   // Start Python FastAPI backend
   const venvPython = join(rootDir, PYTHON_ENV_DIRNAME, 'bin', 'python3');
   let pythonBackendProcess = null;
@@ -539,8 +557,7 @@ async function main() {
     }
   }
 
-  // Start the dev server with filtered output
-  const viteProcess = spawnNpm(['run', 'dev'], {
+  const viteProcess = spawnNpm(['run', verbose ? 'dev' : 'preview'], {
     cwd: rootDir,
     env,
     stdio: 'pipe',

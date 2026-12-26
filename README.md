@@ -37,7 +37,7 @@ Use `npm run start` for demos, verification, and normal work.
 
 ## What Should Happen
 
-Run `npm start` and click **Open in local browser**. Terminals without hyperlink support show the address. Use `npm start -- --debug` for service logs and network details.
+Run `npm start` to build Studio and serve it locally, then click **Open in local browser**. Terminals without hyperlink support show the address. Use `npm start -- --debug` for the development server, hot reload and service logs.
 
 ### Command-line options
 

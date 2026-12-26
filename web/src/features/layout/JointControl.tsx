@@ -92,6 +92,8 @@ interface JointControlProps {
   groupLabel?: string | null;
 }
 
+const setSliderDragging = (sliderDragging: boolean) => useJointStore.setState({ sliderDragging });
+
 const JOINT_CONTROL_URDF_PARSE_OPTIONS = {
   onParseError: () => {},
   onRobotMissing: () => {},
@@ -625,6 +627,9 @@ export const JointControl = ({
             <div className="flex min-w-0 items-center gap-1">
               <div className="flex-1">
                 <CustomSlider
+                  key={jointName}
+                  label={`Move ${jointName}`}
+                  onDragChange={currentValue === undefined ? setSliderDragging : undefined}
                   value={[resolvedValue]}
                   onValueChange={(nextSliderValue) => {
                     if (isFixedJoint) return;

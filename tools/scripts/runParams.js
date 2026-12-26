@@ -65,7 +65,7 @@ export const RUN_HELP_LINES = [
   '',
   'Local session',
   '  npm start              Open Studio locally',
-  '  --debug                Show diagnostics, addresses and service logs',
+  '  --debug                Run the development server with diagnostics',
   '  -h, --help             Show this help',
   '',
   'Sharing',

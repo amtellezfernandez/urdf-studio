@@ -81,7 +81,6 @@ export const useRobotJointSync = ({
   const deferredJointValuesRef = useRef<Record<string, number> | null>(null);
   const wasAnyDraggingRef = useRef(false);
   const smoothingRate = 10;
-  const dragSmoothingRate = 24;
   const smoothingEpsilon = 1e-4;
   latestJointValuesPropRef.current = jointValues;
 
@@ -234,6 +233,7 @@ export const useRobotJointSync = ({
   useEffect(() => {
     if (!robot || typeof requestAnimationFrame === "undefined") return;
     let frameId = 0;
+    let wasSliding = false;
     let lastTime = typeof performance !== "undefined" ? performance.now() : Date.now();
 
     const tick = (time: number) => {
@@ -253,7 +253,10 @@ export const useRobotJointSync = ({
       ) {
         const targets = targetJointValuesRef.current;
         if (Object.keys(targets).length > 0) {
-          if (shouldDirectApplyExternal) {
+          const sliding = useJointStore.getState().sliderDragging;
+          const direct = shouldDirectApplyExternal || isDraggingJoint || sliding || wasSliding;
+          wasSliding = sliding;
+          if (direct) {
             applyJointValues(robot, targets, { filter: false });
             robot.updateMatrixWorld?.(true);
             animatedJointValuesRef.current = { ...targets };
@@ -261,16 +264,7 @@ export const useRobotJointSync = ({
             return;
           }
 
-          if (isDraggingJoint) {
-            applyJointValues(robot, targets, { filter: false });
-            robot.updateMatrixWorld?.(true);
-            animatedJointValuesRef.current = { ...targets };
-            frameId = requestAnimationFrame(tick);
-            return;
-          }
-
-          const rate = isDraggingJoint || isIkHandleDragging ? dragSmoothingRate : smoothingRate;
-          const blend = 1 - Math.exp(-rate * delta);
+          const blend = 1 - Math.exp(-smoothingRate * delta);
           let shouldApply = false;
           const nextValues: Record<string, number> = {};
 
@@ -285,7 +279,7 @@ export const useRobotJointSync = ({
               Math.abs(deltaValue) <= smoothingEpsilon ? target : current + deltaValue * blend;
             animatedJointValuesRef.current[jointName] = next;
             nextValues[jointName] = next;
-            if (Math.abs(next - current) > smoothingEpsilon) {
+            if (next !== current) {
               shouldApply = true;
             }
           }

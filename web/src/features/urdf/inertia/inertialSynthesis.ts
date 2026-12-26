@@ -794,7 +794,19 @@ const loadMeshObject = async (blob: Blob, resolvedPath: string): Promise<THREE.O
     return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
   }
   if (normalizedPath.endsWith(".dae")) {
-    return new ColladaLoader().parse(await blob.text(), resolvedPath).scene;
+    // Physics uses geometry only. ColladaLoader otherwise starts browser image
+    // requests even in the headless preflight worker.
+    let content = await blob.text();
+    if (content.includes("<texture")) {
+      const xml = new DOMParser().parseFromString(content, "application/xml");
+      const textures = Array.from(xml.getElementsByTagName("texture"));
+      for (const texture of textures) {
+        if (texture.parentElement?.localName === "bump") texture.parentElement.remove();
+        else texture.remove();
+      }
+      if (textures.length) content = new XMLSerializer().serializeToString(xml);
+    }
+    return new ColladaLoader().parse(content, resolvedPath).scene;
   }
   return null;
 };

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from backend.models.robot_mastering import (
     BakeExportExecuteRequest,
@@ -41,7 +42,7 @@ async def generate_physics_preflight(
     request: GeneratePhysicsPreflightRequest,
 ) -> GeneratePhysicsPreflightResponse:
     try:
-        return robot_mastering_service.run_generate_physics_preflight(request)
+        return await run_in_threadpool(robot_mastering_service.run_generate_physics_preflight, request)
     except RobotMasteringError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
@@ -51,7 +52,7 @@ async def frame_preflight(
     request: FramePreflightRequest,
 ) -> FramePreflightResponse:
     try:
-        return robot_mastering_service.run_frame_preflight(request)
+        return await run_in_threadpool(robot_mastering_service.run_frame_preflight, request)
     except RobotMasteringError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 

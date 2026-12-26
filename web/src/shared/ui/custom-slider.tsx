@@ -5,6 +5,8 @@ import { cn } from "@/shared/lib/utils";
 import jointColors from "@/shared/joint_colors.json";
 
 interface CustomSliderProps {
+  label: string;
+  onDragChange?: (active: boolean) => void;
   value: number[];
   onValueChange: (value: number[]) => void;
   min: number;
@@ -16,29 +18,19 @@ interface CustomSliderProps {
 }
 
 export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
-  ({ value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
-    const sliderRef = React.useRef<HTMLDivElement>(null);
-    const [isDragging, setIsDragging] = React.useState(false);
-    const [localValue, setLocalValue] = React.useState(value[0]);
-    const lastValueRef = React.useRef(value[0]);
-    const rafIdRef = React.useRef<number | null>(null);
-    const pendingValueRef = React.useRef<number | null>(null);
-
-    // Sync local value with prop value immediately when not dragging
-    // Use useLayoutEffect for immediate sync before paint to prevent visual lag
-    React.useLayoutEffect(() => {
-      if (!isDragging) {
-        const newValue = value[0];
-        // Always sync when not dragging to prevent lag when number input changes
-        if (newValue !== lastValueRef.current) {
-          setLocalValue(newValue);
-          lastValueRef.current = newValue;
-        }
-      }
-    }, [value, isDragging]);
-
-    const percentage = ((localValue - min) / (max - min)) * 100;
-    const clampedPercentage = clampNumber(percentage, 0, 100);
+  ({ label, onDragChange, value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
+    const active = React.useRef(false);
+    const [drag, setDrag] = React.useState<{ min: number; max: number; value: number } | null>(null);
+    const pending = React.useRef<number | null>(null);
+    const frame = React.useRef<number | null>(null);
+    const change = React.useRef(onValueChange);
+    React.useLayoutEffect(() => { change.current = onValueChange; }, [onValueChange]);
+    const lower = drag?.min ?? min;
+    const upper = drag?.max ?? max;
+    const current = drag?.value ?? value[0];
+    const clampedPercentage = upper > lower
+      ? clampNumber((current - lower) / (upper - lower) * 100, 0, 100)
+      : 0;
 
     // Get color for joint type (memoized)
     const jointColor = React.useMemo(() => {
@@ -48,89 +40,79 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
       return jointColors.light_gray;
     }, [jointType]);
 
-    const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      e.preventDefault();
-      setIsDragging(true);
-      handleMouseMove(e);
+    const flush = () => {
+      frame.current = null;
+      if (pending.current !== null) {
+        change.current([pending.current]);
+        pending.current = null;
+      }
     };
 
-    // Throttle parent updates using requestAnimationFrame for smooth dragging
-    const updateParentValue = React.useCallback((newValue: number) => {
-      pendingValueRef.current = newValue;
-      
-      if (rafIdRef.current === null) {
-        rafIdRef.current = requestAnimationFrame(() => {
-          if (pendingValueRef.current !== null) {
-            onValueChange([pendingValueRef.current]);
-            pendingValueRef.current = null;
-          }
-          rafIdRef.current = null;
-        });
-      }
-    }, [onValueChange]);
+    React.useLayoutEffect(() => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      if (active.current) onDragChange?.(false);
+    }, [onDragChange]);
 
-    const handleMouseMove = React.useCallback((e: React.MouseEvent<HTMLDivElement> | MouseEvent) => {
-      if (disabled || !sliderRef.current) return;
-      
-      const rect = sliderRef.current.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const percentage = clampNumber((x / rect.width) * 100, 0, 100);
-      const newValue = min + (percentage / 100) * (max - min);
-      const steppedValue = Math.round(newValue / step) * step;
-      const clampedValue = clampNumber(steppedValue, min, max);
-      
-      // Update local value immediately for instant visual feedback (smooth UI)
-      setLocalValue(clampedValue);
-      // Throttle parent updates via requestAnimationFrame for performance
-      updateParentValue(clampedValue);
-    }, [disabled, min, max, step, updateParentValue]);
+    const move = (event: React.PointerEvent<HTMLDivElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (!rect.width || upper <= lower) return;
+      const ratio = clampNumber((event.clientX - rect.left) / rect.width, 0, 1);
+      const next = ratio === 0 ? lower : ratio === 1 ? upper :
+        clampNumber(Math.round((lower + ratio * (upper - lower)) / step) * step, lower, upper);
+      setDrag({ min: lower, max: upper, value: next });
+      pending.current = next;
+      if (frame.current === null) frame.current = requestAnimationFrame(flush);
+    };
 
-    const handleMouseUp = React.useCallback(() => {
-      setIsDragging(false);
-      // Flush any pending value updates when dragging ends
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      if (pendingValueRef.current !== null) {
-        onValueChange([pendingValueRef.current]);
-        pendingValueRef.current = null;
-      }
-    }, [onValueChange]);
-
-    React.useEffect(() => {
-      if (isDragging) {
-        const handleGlobalMouseMove = (e: MouseEvent) => {
-          e.preventDefault();
-          handleMouseMove(e);
-        };
-        const handleGlobalMouseUp = (e: MouseEvent) => {
-          e.preventDefault();
-          handleMouseUp();
-        };
-        
-        window.addEventListener("mousemove", handleGlobalMouseMove, { passive: false });
-        window.addEventListener("mouseup", handleGlobalMouseUp, { passive: false });
-        window.addEventListener("mouseleave", handleGlobalMouseUp, { passive: false });
-        
-        return () => {
-          window.removeEventListener("mousemove", handleGlobalMouseMove);
-          window.removeEventListener("mouseup", handleGlobalMouseUp);
-          window.removeEventListener("mouseleave", handleGlobalMouseUp);
-        };
-      }
-    }, [isDragging, handleMouseMove, handleMouseUp]);
+    const finish = () => {
+      if (!active.current) return;
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      flush();
+      active.current = false;
+      onDragChange?.(false);
+      setDrag(null);
+    };
 
     return (
       <div
-        ref={sliderRef}
+        ref={ref}
         className={cn(
-          "relative w-full h-8 flex items-center cursor-pointer group select-none",
+          "relative w-full h-8 flex items-center cursor-pointer group select-none touch-none",
           disabled && "opacity-50 cursor-not-allowed",
           className
         )}
-        onMouseDown={handleMouseDown}
+        role="slider"
+        aria-label={label}
+        aria-valuemin={lower}
+        aria-valuemax={upper}
+        aria-valuenow={current}
+        aria-disabled={disabled}
+        tabIndex={disabled ? -1 : 0}
+        onKeyDown={event => {
+          if (disabled) return;
+          const values: Record<string, number> = {
+            ArrowLeft: current - step, ArrowDown: current - step,
+            ArrowRight: current + step, ArrowUp: current + step,
+            Home: lower, End: upper,
+          };
+          if (values[event.key] === undefined) return;
+          event.preventDefault();
+          onValueChange([clampNumber(values[event.key], lower, upper)]);
+        }}
+        onPointerDown={event => {
+          if (disabled || event.button !== 0 || !event.isPrimary) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          active.current = true;
+          onDragChange?.(true);
+          move(event);
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) move(event);
+        }}
+        onPointerUp={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) move(event);
+        }}
+        onLostPointerCapture={finish}
       >
         {/* Track background - joint color with opacity */}
         <div 
@@ -140,14 +122,11 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
         
         {/* Active track - joint color, no transition when dragging for instant response */}
         <div
-          className={cn(
-            "absolute h-1.5 rounded-full",
-            !isDragging && "transition-all duration-100 ease-out"
-          )}
+          className="absolute h-1.5 rounded-full"
           style={{ 
             width: `${clampedPercentage}%`,
             backgroundColor: jointColor,
-            willChange: isDragging ? 'width' : 'auto'
+            willChange: drag ? 'width' : 'auto'
           }}
         />
         
@@ -155,16 +134,15 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
         <div
           className={cn(
             "absolute w-3 h-3 rounded-full border-2 shadow-sm",
-            !isDragging && "transition-all duration-100 ease-out",
-            isDragging && "scale-110",
+            drag && "scale-110",
             "group-hover:scale-105"
           )}
           style={{
             left: `calc(${clampedPercentage}% - 6px)`,
             backgroundColor: jointColor,
             borderColor: jointColor,
-            willChange: isDragging ? 'left, transform' : 'auto',
-            transform: isDragging ? 'translateZ(0)' : undefined // Force GPU acceleration
+            willChange: drag ? 'left, transform' : 'auto',
+            transform: drag ? 'translateZ(0)' : undefined // Force GPU acceleration
           }}
         />
       </div>

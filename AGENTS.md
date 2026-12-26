@@ -10,6 +10,8 @@
 
 ## Recovery and export checks
 
+Use `npm start` for the production preview and `npm start -- --debug` for browser tests that import development modules, including `tools/usd-viewer/test-joint-slider.mjs`. Run `node --test tools/usd-viewer/test-preview-import.mjs` against the preview to check the GitHub picker and joint controls.
+
 Run the browser checks against a running Studio. Set `STUDIO_URL` for a different port. See [viewer test instructions](tools/usd-viewer/README.md) for fixtures and Blender setup.
 
 | Change | Local check |

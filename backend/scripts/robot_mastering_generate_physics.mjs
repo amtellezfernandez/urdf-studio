@@ -35,6 +35,8 @@ const decodeMeshFiles = (meshFiles) => {
 };
 
 const payload = JSON.parse(await readStdin());
+// Reserve stdout for the JSON response, including when a mesh loader logs diagnostics.
+console.log = console.info = console.debug = console.error;
 installNodeDomGlobals();
 
 const viteServer = await createServer({
@@ -44,8 +46,12 @@ const viteServer = await createServer({
   mode: "test",
   logLevel: "error",
   appType: "custom",
+  // Only SSR modules are loaded. Scanning the viewer races with server.close().
+  optimizeDeps: { noDiscovery: true, include: [] },
   server: {
     middlewareMode: true,
+    hmr: false,
+    watch: null,
   },
 });
 

@@ -36,6 +36,7 @@ interface NodeState {
 }
 
 interface JointStore {
+  sliderDragging: boolean;
   jointValues: JointValues;
   initialJointValues: JointValues;
   dataZeroJointValues: JointValues;
@@ -120,6 +121,7 @@ const resolveEffectiveMaxVelocity = (state: JointStore, jointName: string): numb
 };
 
 export const useJointStore = create<JointStore>((set, get) => ({
+  sliderDragging: false,
   jointValues: {},
   initialJointValues: {},
   dataZeroJointValues: {},
