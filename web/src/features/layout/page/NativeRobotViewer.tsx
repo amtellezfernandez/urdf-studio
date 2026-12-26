@@ -14,6 +14,7 @@ export type NativeRobotSource = {
   primaryPath: string;
   label: string;
   jointValues?: Record<string, number>;
+  selectedPath?: string | null;
   url?: string;
 };
 
@@ -76,8 +77,12 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         if (adapter.warning) console.warn(adapter.warning);
       }
       if (event.data?.type === "USD_STRUCTURE" || event.data?.type === "MJCF_STRUCTURE") {
-        setStructure(event.data.structure as NativeRobotStructure);
+        const structure = event.data.structure as NativeRobotStructure;
+        setStructure(structure);
         if (source.jointValues) setJointValues(source.jointValues);
+        if (source.selectedPath && structure.joints.some(joint => joint.path === source.selectedPath)) {
+          useNativeRobotStructureStore.getState().selectPath(source.selectedPath);
+        }
       }
       if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") {
         setLoaded(true);
@@ -87,7 +92,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

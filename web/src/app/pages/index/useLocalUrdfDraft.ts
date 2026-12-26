@@ -21,17 +21,28 @@ type LocalUrdfDraftParams = LoadUrdfTextOptions & {
   hasEnteredWorkspace: boolean;
   content: string;
   loadRevision: number;
-  onRecoverPose: (values: Record<string, number>) => void;
+  selectedJoint: string | null;
+  onRecoverPose: (values: Record<string, number>, joint: string | null) => void;
   loadUrdfText: (content: string, options: LoadUrdfTextOptions) => void;
 };
 
 export function useLocalUrdfDraft({
   enabled, hasEnteredWorkspace, content, filename, activePath, basePath,
-  meshFiles, packageRoots, urdfDocuments, loadUrdfText, loadRevision, onRecoverPose,
+  meshFiles, packageRoots, urdfDocuments, loadUrdfText, loadRevision, selectedJoint, onRecoverPose,
 }: LocalUrdfDraftParams) {
   const [draft, setDraft] = useState<LocalUrdfDraft | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const draftId = useRef<string | undefined>(undefined);
+  const selection = useRef(selectedJoint);
+  const savePose = useCallback((values: Record<string, number>) => {
+    try {
+      localStorage.setItem(POSE_KEY, JSON.stringify({
+        draftId: draftId.current, values, selectedJoint: selection.current,
+      }));
+    } catch {
+      toast.error("Browser storage could not save the URDF pose.");
+    }
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -40,13 +51,14 @@ export function useLocalUrdfDraft({
     // Keep rapid joint updates independent of the much larger mesh snapshot.
     return useJointStore.subscribe((state, previous) => {
       if (state.jointValues === previous.jointValues) return;
-      try {
-        localStorage.setItem(POSE_KEY, JSON.stringify({ draftId: id, values: state.jointValues }));
-      } catch {
-        toast.error("Browser storage could not save the URDF pose.");
-      }
+      savePose(state.jointValues);
     });
-  }, [enabled, loadRevision]);
+  }, [enabled, loadRevision, savePose]);
+
+  useEffect(() => {
+    selection.current = selectedJoint;
+    if (enabled) savePose(useJointStore.getState().jointValues);
+  }, [enabled, selectedJoint, savePose]);
 
   useEffect(() => {
     if (hasEnteredWorkspace) {
@@ -94,12 +106,16 @@ export function useLocalUrdfDraft({
     if (!draft) return;
     const { content, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments } = draft;
     let values = draft.jointValues;
+    let joint = null;
     try {
       const pose = JSON.parse(localStorage.getItem(POSE_KEY) ?? "null");
-      if (draft.draftId && pose?.draftId === draft.draftId && pose.values) values = pose.values;
+      if (draft.draftId && pose?.draftId === draft.draftId && pose.values) {
+        values = pose.values;
+        if (typeof pose.selectedJoint === "string") joint = pose.selectedJoint;
+      }
     } catch { /* The full draft includes the pose at the last snapshot. */ }
-    if (values) onRecoverPose(values);
     loadUrdfText(content, { filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments });
+    if (values) onRecoverPose(values, joint);
     setDraft(null);
     toast.success("Recovered local URDF draft");
   };

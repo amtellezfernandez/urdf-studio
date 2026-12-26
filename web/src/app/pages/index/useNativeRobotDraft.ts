@@ -100,15 +100,18 @@ export const useNativeRobotDraft = ({
   }, [hasEnteredWorkspace]);
 
   useEffect(() => {
-    if (!nativeRobotSource || nativeRobotSource.format !== "USD") return;
+    if (!nativeRobotSource) return;
     const draftId = crypto.randomUUID();
-    void writeDraft(nativeRobotSource, draftId).catch(() => toast.error("Browser storage could not save the USD source."));
+    const { format } = nativeRobotSource;
+    void writeDraft(nativeRobotSource, draftId).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
     return useNativeRobotStructureStore.subscribe((state, previous) => {
-      if (!state.structure || state.jointValues === previous.jointValues) return;
+      if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath)) return;
       try {
-        localStorage.setItem(NATIVE_DRAFT_STORAGE.poseKey, JSON.stringify({ draftId, values: state.jointValues }));
+        localStorage.setItem(NATIVE_DRAFT_STORAGE.poseKey, JSON.stringify({
+          draftId, values: state.jointValues, selectedPath: state.selectedPath,
+        }));
       } catch {
-        toast.error("Browser storage could not save the USD pose.");
+        toast.error(`Browser storage could not save the ${format} pose.`);
       }
     });
   }, [nativeRobotSource]);
@@ -132,12 +135,15 @@ export const useNativeRobotDraft = ({
     const source = toSource(recoveryDraft);
     try {
       const pose = JSON.parse(localStorage.getItem(NATIVE_DRAFT_STORAGE.poseKey) ?? "null");
-      if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId) source.jointValues = pose.values;
+      if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId) {
+        source.jointValues = pose.values;
+        source.selectedPath = pose.selectedPath;
+      }
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
     setNativeRobotSource(source);
     setHasWorldOnlyContent(true);
     setRecoveryDraft(null);
-    toast.success("Recovered native USD preview");
+    toast.success(`Recovered native ${source.format} preview`);
   }, [recoveryDraft, onRecoverUrdf, setHasWorldOnlyContent, setNativeRobotSource]);
 
   const discardNativeRobotDraft = useCallback(() => {

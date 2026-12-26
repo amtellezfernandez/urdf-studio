@@ -318,7 +318,12 @@ const Index = () => {
     hasEnteredWorkspace,
     content: vizUrdfContent,
     loadRevision: urdfLoadRevision,
-    onRecoverPose: (values) => { pendingPose.current = values; },
+    selectedJoint,
+    onRecoverPose: (values, joint) => {
+      pendingPose.current = values;
+      setJointValues(values);
+      if (joint && Number.isFinite(values[joint])) setSelectedJoint(joint);
+    },
     filename: activeUrdfPath?.split("/").pop() || urdfFile?.name.replace(/^viz-/, ""),
     activePath: activeUrdfPath ?? undefined,
     basePath: urdfBasePath,

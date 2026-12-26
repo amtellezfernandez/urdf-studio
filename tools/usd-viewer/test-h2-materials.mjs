@@ -45,7 +45,9 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
 
   const wrist = page.locator('[title="left_wrist_yaw_joint"]').first();
   await page.getByPlaceholder("Search joints...").fill("left_wrist");
-  await page.getByTitle("Expand joint section").first().click();
+  const section = page.getByRole("button", { name: "Arm1", exact: true });
+  await expect(section.locator("../span")).toHaveText("3");
+  if (await section.getAttribute("title") === "Expand joint section") await section.click();
   await expect(wrist).toBeVisible();
   const { pieces, point } = await page.evaluate(async () => {
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
@@ -123,4 +125,27 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await page.mouse.move(0, 0);
   console.log("Wrist angles", angles);
   await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeCloseTo(angles.at(-1), 3);
+  const wristPose = () => page.evaluate(async () => {
+    const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
+    if (!fiber) return null;
+    const { _roots } = await import(fiber.name);
+    let pose;
+    for (const root of _roots.values()) root.store.getState().scene.traverseVisible(node => {
+      if (!node.isURDFRobot) return;
+      const joint = node.joints.left_wrist_yaw_joint;
+      joint.updateWorldMatrix(true, false);
+      pose = { angle: joint.angle, matrix: joint.matrixWorld.toArray(), meshes: 0 };
+      node.traverseVisible(mesh => { if (mesh.isMesh) pose.meshes++; });
+    });
+    return pose;
+  });
+  const saved = await wristPose();
+  await page.reload();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByText("URDF · H2_Plus.urdf", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Recover", exact: true }).click();
+  await expect(page.getByText("Links (98)", { exact: true }).first()).toBeVisible({ timeout: 60000 });
+  await expect(slider).toBeVisible({ timeout: 30000 });
+  await expect.poll(wristPose, { timeout: 90000 }).toEqual(saved);
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.angle, 5);
 });
