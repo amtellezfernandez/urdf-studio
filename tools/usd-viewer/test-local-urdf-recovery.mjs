@@ -47,18 +47,62 @@ async function pose(page) {
       });
       if (!robot) continue;
       robot.updateMatrixWorld(true);
+      const arm = robot.links.arm.matrixWorld;
+      const forearm = robot.links.forearm.matrixWorld;
       return {
         shoulder, elbow,
         rendered: [robot.joints.shoulder.angle, robot.joints.elbow.angle],
-        arm: robot.links.arm.matrixWorld.elements,
-        forearm: robot.links.forearm.matrixWorld.elements,
+        arm: arm.elements,
+        forearm: forearm.elements,
+        elbowFrame: arm.clone().invert().multiply(forearm).elements,
       };
     }
     return null;
   });
 }
 
-test("a folder URDF recovers its edits, mesh and joint pose after reload", async t => {
+async function moveJoint(page, name, value) {
+  const joint = page.getByText(name, { exact: true }).first();
+  await page.getByText("Arm1", { exact: true }).waitFor();
+  if (!await joint.isVisible()) await page.getByText("Arm1", { exact: true }).click();
+  await joint.click();
+  const input = page.locator("label").filter({ hasText: /^Angle$/ }).locator("..").locator("input");
+  await input.fill(String(value));
+  await input.press("Enter");
+  await expect.poll(async () => (await pose(page))?.[name]).toBe(value);
+}
+
+async function settledPose(page, shoulder, elbow) {
+  // The viewer eases toward the target and stops updating below its motion threshold.
+  await expect.poll(async () => {
+    const current = await pose(page);
+    if (!current) return Infinity;
+    return Math.max(Math.abs(current.rendered[0] - shoulder), Math.abs(current.rendered[1] - elbow));
+  }).toBeLessThan(0.001);
+  const current = await pose(page);
+  assert.deepEqual([current.shoulder, current.elbow], [shoulder, elbow]);
+  return current;
+}
+
+function assertFrame(actual, expected, label) {
+  const errors = actual.map((value, i) => Math.abs(value - expected[i]));
+  assert.ok(Math.max(...errors) < 0.001, `${label} differs from the expected pose`);
+}
+
+async function reloadDraft(page, vertices, expected) {
+  await page.reload();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByText("URDF · arm.urdf", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Recover", exact: true }).click();
+  await expect.poll(() => renderedMesh(page, "edited_base"), { timeout: 30000 }).toEqual(vertices);
+  const recovered = await settledPose(page, expected.shoulder, expected.elbow);
+  for (const key of ["rendered", "arm", "forearm", "elbowFrame"]) {
+    assertFrame(recovered[key], expected[key], key);
+  }
+  return recovered;
+}
+
+test("a folder URDF recovers its edits, mesh and joint pose across two reloads", async t => {
   const folder = await mkdtemp(join(tmpdir(), "local-urdf-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await mkdir(join(folder, "meshes"));
@@ -107,40 +151,21 @@ endsolid plate`);
   await page.getByRole("button", { name: "Close URDF editor" }).click();
   await expect.poll(() => renderedMesh(page, "edited_base")).toEqual(vertices);
   const initial = await pose(page);
-  const group = page.getByText("Arm1", { exact: true });
-  await group.waitFor();
-  if (!await page.getByText("shoulder", { exact: true }).isVisible()) await group.click();
-  for (const [name, value] of [["shoulder", "0.45"], ["elbow", "-0.7"]]) {
-    await page.getByText(name, { exact: true }).first().click();
-    const input = page.locator("label").filter({ hasText: /^Angle$/ }).locator("..").locator("input");
-    await input.fill(value);
-    await input.press("Enter");
-    await expect.poll(async () => (await pose(page))?.[name]).toBe(Number(value));
-  }
-  // The viewer eases toward the target and stops updating below its motion threshold.
-  await expect.poll(async () => {
-    const { rendered } = await pose(page);
-    return Math.max(Math.abs(rendered[0] - 0.45), Math.abs(rendered[1] + 0.7));
-  }).toBeLessThan(0.001);
-  const moved = await pose(page);
+  await moveJoint(page, "shoulder", 0.45);
+  await moveJoint(page, "elbow", -0.7);
+  const moved = await settledPose(page, 0.45, -0.7);
   assert.notEqual(moved.shoulder, initial.shoulder);
   assert.notEqual(moved.elbow, initial.elbow);
   assert.notDeepEqual(moved.arm, initial.arm);
   await rm(folder, { recursive: true });
-  await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText("URDF · arm.urdf", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
-  await expect.poll(() => renderedMesh(page, "edited_base"), { timeout: 30000 }).toEqual(vertices);
-  await expect.poll(async () => {
-    const current = await pose(page);
-    return [current?.shoulder, current?.elbow];
-  }).toEqual([0.45, -0.7]);
-  const recovered = await pose(page);
-  for (const key of ["rendered", "arm", "forearm"]) {
-    const errors = recovered[key].map((value, i) => Math.abs(value - moved[key][i]));
-    assert.ok(Math.max(...errors) < 0.001, `Recovered ${key} differs from the moved pose`);
-  }
+  const recovered = await reloadDraft(page, vertices, moved);
+  await moveJoint(page, "shoulder", 1.1);
+  const updated = await settledPose(page, 1.1, -0.7);
+  assertFrame(updated.elbowFrame, recovered.elbowFrame, "Elbow relative to the arm");
+  // The elbow pivot is one metre along the arm's local X axis.
+  const travel = Math.hypot(...updated.forearm.slice(12, 15).map((v, i) => v - recovered.forearm[12 + i]));
+  assert.ok(Math.abs(travel - 2 * Math.sin((1.1 - 0.45) / 2)) < 0.001);
+  await reloadDraft(page, vertices, updated);
   assert.match(await (await editUrdf(page)).inputValue(), /name="edited_base"/);
   const usdFolder = await mkdtemp(join(tmpdir(), "native-usd-"));
   t.after(() => rm(usdFolder, { recursive: true, force: true }));

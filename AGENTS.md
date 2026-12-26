@@ -1,0 +1,26 @@
+# URDF Studio
+
+## Local work
+
+- Start with `git status -sb` and `git log -1 --oneline`. The development branch is `urdf-studio-main`. Preserve unrelated edits, stashes and worktrees.
+- Run `npm start` from the repository root. Reuse an existing Studio session if the UI at http://127.0.0.1:5173/ and the API at http://127.0.0.1:8000/version respond. The launcher prepares viewer assets and starts both services.
+- Use `npm run typecheck` for TypeScript changes. Run focused tests with `node_modules/.bin/vitest run --config config/vite.config.ts <test-file>` or `.venv/bin/python -m pytest -q <test-file>`.
+
+## Recovery and export checks
+
+Run the browser checks against a running Studio. Set `STUDIO_URL` for a different port. See [viewer test instructions](tools/usd-viewer/README.md) for fixtures and Blender setup.
+
+| Change | Local check |
+| --- | --- |
+| Regular URDF drafts | `node --test tools/usd-viewer/test-local-urdf-recovery.mjs` |
+| Native USD pose and USDZ export | `npm run test:usd:n220` |
+| USD pose layer selection | `npm run test:usd:layer-order` |
+| USD conversion, GLB and Blender rigs | `npm run test:usd:n220-conversion` |
+
+- Regular URDF recovery uses `useLocalUrdfDraft.ts`. Native USD and converted URDF use `useNativeRobotDraft.ts`. Both live in `web/src/app/pages/index/` and share `robotDraftStorage.ts`. Keep their draft keys separate. Match pose updates to the draft ID before applying them.
+- Verify recovery through **Review → Recover** after a real reload. Compare exact store values and rendered link transforms. Allow for viewer smoothing. A shoulder-only edit must move the elbow in world space while preserving its angle relative to the arm.
+- For Blender checks, set `URDF_STUDIO_BLENDER_PATH` on the backend and `BLENDER_PATH` on the test process. The conversion test runs without Blender if the latter is unset.
+
+## Delivery
+
+When asked to push directly without Actions, run the relevant checks locally, stage only the task files and run `git diff --cached --check`. Include `[skip ci]` in the commit message. Push with `git push origin HEAD:refs/heads/urdf-studio-main` and verify the remote SHA. Check the commit's workflow count with `gh api repos/amtellezfernandez/urdf-studio/actions/runs --method GET -f head_sha="$(git rev-parse HEAD)" --jq '.total_count'`.
