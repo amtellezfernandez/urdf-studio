@@ -61,6 +61,12 @@ async function setTime(page, seconds) {
   await expect(field).toHaveValue(String(seconds));
 }
 
+async function waitNativeViewerReady(page) {
+  const canvas = page.frameLocator('iframe[title^="MJCF preview"], iframe[src*="usd-viewer"]')
+    .locator("canvas").first();
+  await expect(canvas).toBeVisible({ timeout: 120000 });
+}
+
 async function dragJoint(page, name) {
   await page.getByText(name, { exact: true }).first().click();
   const slider = page.getByRole("slider", { name: `Move ${name}`, exact: true });
@@ -82,11 +88,12 @@ async function dragJoint(page, name) {
   return Number(await slider.getAttribute("aria-valuenow"));
 }
 
-async function runNativeMotionKeyFlow(page, { load, shoulderName, elbowName }) {
+async function runNativeMotionKeyFlow(page, { label, load, shoulderName, elbowName }) {
   await page.addInitScript(() => localStorage.setItem("urdf-studio-optional-runtime-onboarding-v1", "seen"));
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 60000 });
   await load(page);
   await waitReady(page, shoulderName);
+  await waitNativeViewerReady(page);
 
   const dock = page.getByRole("region", { name: "Motion dock" }).first();
   await dock.getByRole("button", { name: "Insert or replace pose key" }).click();
@@ -116,22 +123,30 @@ async function runNativeMotionKeyFlow(page, { load, shoulderName, elbowName }) {
   await workspaceAction(page, "Save");
   await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
   await waitReady(page, shoulderName);
-  await checkRecoveredShoulderKey(page, shoulderName, elbowName);
-  await waitReady(page, shoulderName);
-
-  const time = Number(await page.getByRole("spinbutton", { name: "Playhead time in seconds" }).inputValue());
   const readSidebarAngle = async name => {
     await page.locator(`span[title="${name}"]`).first().click();
     const slider = page.getByRole("slider", { name: `Move ${name}`, exact: true });
     await expect(slider).toBeVisible();
     return Number(await slider.getAttribute("aria-valuenow"));
   };
-  assert.ok(time >= 0 && time <= 2, `Recovered playhead time is invalid: ${time}`);
-  assert.ok(Math.abs(await readSidebarAngle(shoulderName) - shoulderValue) < 1e-5,
-    `${shoulderName} native angle should match its recovered key`);
-  const elbowExpected = elbowValue * time / 2;
-  assert.ok(Math.abs(await readSidebarAngle(elbowName) - elbowExpected) < 1e-5,
-    `${elbowName} native angle should match interpolation at ${time}s`);
+
+  const onRecoveredStep = async (action, time) => {
+    assert.ok(["recovered", "undo", "redo"].includes(action), `Unexpected recovered motion action: ${action}`);
+    await waitReady(page, shoulderName);
+    await waitNativeViewerReady(page);
+    assert.ok(Math.abs(await readSidebarAngle(shoulderName) - shoulderValue) < 1e-5,
+      `${label} ${action}: ${shoulderName} native angle should match its recovered key`);
+    const elbowExpected = elbowValue * time / 2;
+    assert.ok(Math.abs(await readSidebarAngle(elbowName) - elbowExpected) < 1e-5,
+      `${label} ${action}: ${elbowName} native angle should match interpolation at ${time}s`);
+
+    const screenshotDir = process.env.MOTION_SCREENSHOT_DIR;
+    if (screenshotDir && (action === "undo" || action === "redo")) {
+      await mkdir(screenshotDir, { recursive: true });
+      await page.screenshot({ path: join(screenshotDir, `${label}-${action}.png`), fullPage: true });
+    }
+  };
+  await checkRecoveredShoulderKey(page, shoulderName, elbowName, onRecoveredStep);
 }
 
 async function withPage(browser, body) {

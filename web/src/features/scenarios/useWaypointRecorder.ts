@@ -11,14 +11,59 @@ import { toast } from "sonner";
 
 type Pose = RecordedKeyframe["joints"];
 type Snapshot = { frames: RecordedKeyframe[]; time: number; autoKey: boolean };
+type SessionSnapshot = Snapshot & { past: Snapshot[]; future: Snapshot[] };
 type RobotStore = typeof useJointStore | typeof useNativeRobotStructureStore;
-function recover(key: string): Snapshot {
+const MAX_HISTORY_ENTRIES = 50;
+const HISTORY_STORAGE_BUDGET = 1024 * 1024;
+
+function isSessionFrame(value: unknown): value is RecordedKeyframe {
+  if (!isRecordedKeyframe(value)) return false;
+  return value.joints !== null && !Array.isArray(value.joints) &&
+    Object.values(value.joints).every(Number.isFinite) &&
+    (value.attach === undefined || typeof value.attach === "string") &&
+    (value.detach === undefined || typeof value.detach === "boolean");
+}
+
+type SnapshotRecord = Snapshot & { past?: unknown; future?: unknown };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isSnapshot(value: unknown): value is SnapshotRecord {
+  if (!isRecord(value)) return false;
+  const record = value;
+  return Array.isArray(record.frames) && record.frames.every(isSessionFrame) &&
+    Number.isFinite(record.time) &&
+    (record.autoKey === undefined || typeof record.autoKey === "boolean");
+}
+
+function normalizedSnapshot(value: SnapshotRecord): Snapshot {
+  return { frames: value.frames, time: value.time, autoKey: value.autoKey === true };
+}
+
+function recoverHistory(value: unknown): Snapshot[] {
+  if (!Array.isArray(value)) return [];
+  const recovered: Snapshot[] = [];
+  for (let index = value.length - 1; index >= Math.max(0, value.length - MAX_HISTORY_ENTRIES); index--) {
+    if (!isSnapshot(value[index])) break;
+    recovered.push(normalizedSnapshot(value[index]));
+  }
+  return recovered.reverse();
+}
+
+function recover(key: string): SessionSnapshot {
   try {
     const saved = JSON.parse(readBrowserStorageItem(key, "session") ?? "null");
-    if (Array.isArray(saved?.frames) && saved.frames.every(isRecordedKeyframe) &&
-        Number.isFinite(saved.time)) return { ...saved, autoKey: saved.autoKey === true };
+    if (isSnapshot(saved)) {
+      return {
+        ...normalizedSnapshot(saved),
+        past: recoverHistory(saved.past),
+        future: recoverHistory(saved.future),
+      };
+    }
   } catch { /* Ignore malformed browser data. */ }
-  return { frames: [], time: 0, autoKey: false };
+  return { frames: [], time: 0, autoKey: false, past: [], future: [] };
 }
 
 // One instance per workspace. Both editors subscribe to this same clock and action.
@@ -30,10 +75,10 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
     autoKey: boolean; canUndo: boolean; canRedo: boolean;
   }>(() => ({
     motion: compileMotion(saved.frames), time: saved.time, mode: "idle",
-    autoKey: saved.autoKey, canUndo: false, canRedo: false,
+    autoKey: saved.autoKey, canUndo: !!saved.past.length, canRedo: !!saved.future.length,
   }));
   const { getState, setState } = useMotion;
-  const past: Snapshot[] = [], future: Snapshot[] = [];
+  const past: Snapshot[] = saved.past ?? [], future: Snapshot[] = saved.future ?? [];
   let timer: ReturnType<typeof setInterval> | undefined;
   let storageWarningShown = false;
   const snapshot = (): Snapshot => ({
@@ -42,18 +87,51 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
     autoKey: getState().autoKey,
   });
   const persist = () => {
-    const saved = snapshot();
-    if (!saved.frames.length && !saved.autoKey) {
+    const current = snapshot();
+    if (!current.frames.length && !current.autoKey && !past.length && !future.length) {
       removeBrowserStorageItem(key, "session");
       return;
     }
     try {
       const storage = resolveBrowserStorage("session");
       if (!storage) throw new Error("Session storage is unavailable");
-      storage.setItem(key, JSON.stringify(saved));
+      const data: SessionSnapshot = {
+        ...current,
+        past: past.slice(-MAX_HISTORY_ENTRIES),
+        future: future.slice(-MAX_HISTORY_ENTRIES),
+      };
+      const byteLength = (value: string) => new TextEncoder().encode(value).byteLength;
+      const pastBytes = data.past.map(entry => byteLength(JSON.stringify(entry)));
+      const futureBytes = data.future.map(entry => byteLength(JSON.stringify(entry)));
+      let historyBytes = [...pastBytes, ...futureBytes].reduce((sum, size) => sum + size, 0);
+      let pastOffset = 0;
+      let futureOffset = 0;
+      while (historyBytes > HISTORY_STORAGE_BUDGET &&
+          (pastOffset < data.past.length || futureOffset < data.future.length)) {
+        const pastCost = pastBytes[pastOffset] ?? -1;
+        const futureCost = futureBytes[futureOffset] ?? -1;
+        if (pastCost >= futureCost) {
+          historyBytes -= pastBytes[pastOffset++];
+        } else {
+          historyBytes -= futureBytes[futureOffset++];
+        }
+      }
+      const serialize = (record: SessionSnapshot) => JSON.stringify(record);
+      const serialized = serialize({
+        ...data,
+        past: data.past.slice(pastOffset),
+        future: data.future.slice(futureOffset),
+      });
+      try {
+        storage.setItem(key, serialized);
+      } catch {
+        // Keep the live motion recoverable when history, rather than the clip,
+        // is what exceeds the browser's remaining session quota.
+        storage.setItem(key, serialize({ ...current, past: [], future: [] }));
+      }
       storageWarningShown = false;
     } catch {
-      if (saved.frames.length && !storageWarningShown) {
+      if ((current.frames.length || past.length || future.length) && !storageWarningShown) {
         toast.warning("Motion recovery could not be saved because session storage is unavailable or full.");
         storageWarningShown = true;
       }
@@ -85,7 +163,7 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
   };
   const checkpoint = () => {
     past.push(snapshot());
-    if (past.length > 50) past.shift();
+    if (past.length > MAX_HISTORY_ENTRIES) past.shift();
     future.length = 0;
   };
   const edit = (frames: RecordedKeyframe[], time = getState().time, preview = true) => {

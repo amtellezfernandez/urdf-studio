@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import urdf from "../../../public/demo/robot.urdf?raw";
 import { createMotionEngine } from "@/features/scenarios/useWaypointRecorder";
 import { buildWaypointsDocument, type RecordedKeyframe } from "@/features/scenarios/waypointRecording";
@@ -84,6 +84,146 @@ describe("createMotionEngine", () => {
     const other = createMotionEngine(useNativeRobotStructureStore, "isolated");
     expect(other.useMotion.getState().motion.frames).toEqual([]);
     expect(useNativeRobotStructureStore.getState().jointValues[jointA]).toBeCloseTo(0.5);
+  });
+
+  it("recovers sparse shoulder retime history and evaluates undo and redo poses", () => {
+    const identity = "recovered-sparse-retime-history";
+    const first = createMotionEngine(useJointStore, identity);
+    first.loadKeyframes(frames);
+    first.seek(1);
+    first.move(1, 1.4, jointA, 1);
+
+    const editedFrames = first.useMotion.getState().motion.frames;
+    const elbowKeys = first.useMotion.getState().motion.curves.get(jointB)?.keys;
+    expect(editedFrames.map((frame) => frame.time_s)).toEqual([0, 1, 1.4, 2]);
+    expect(elbowKeys).toEqual([
+      { time_s: 0, value: 10 },
+      { time_s: 1, value: 20 },
+      { time_s: 2, value: 30 },
+    ]);
+
+    const recovered = createMotionEngine(useJointStore, identity);
+    expect(recovered.useMotion.getState().canUndo).toBe(true);
+    recovered.undo();
+    expect(recovered.useMotion.getState().motion.frames).toEqual(frames);
+    expect(recovered.useMotion.getState().canRedo).toBe(true);
+    expect(recovered.useMotion.getState().motion.curves.get(jointB)?.keys).toEqual(elbowKeys);
+    expect(recovered.useMotion.getState().motion.evaluate(recovered.useMotion.getState().time)).toMatchObject({
+      [jointA]: 1,
+      [jointB]: 20,
+    });
+    expect(useJointStore.getState().jointValues[jointA]).toBeCloseTo(1);
+    expect(useJointStore.getState().jointValues[jointB]).toBeCloseTo(20);
+
+    const recoveredFuture = createMotionEngine(useJointStore, identity);
+    expect(recoveredFuture.useMotion.getState().canRedo).toBe(true);
+    recoveredFuture.redo();
+    expect(recoveredFuture.useMotion.getState().motion.frames).toEqual(editedFrames);
+    expect(recoveredFuture.useMotion.getState().motion.curves.get(jointB)?.keys).toEqual(elbowKeys);
+    expect(recoveredFuture.useMotion.getState().time).toBe(1.4);
+    expect(recoveredFuture.useMotion.getState().motion.evaluate(1.4)).toMatchObject({
+      [jointA]: 1,
+      [jointB]: 24,
+    });
+    expect(useJointStore.getState().jointValues[jointA]).toBeCloseTo(1);
+    expect(useJointStore.getState().jointValues[jointB]).toBeCloseTo(24);
+  });
+
+  it("persists redo after undo-to-empty, clears it on a branch, and opens old sessions", () => {
+    const identity = "recovered-empty-branch-history";
+    const first = createMotionEngine(useJointStore, identity);
+    first.addKeyframe();
+    const keyedFrames = first.useMotion.getState().motion.frames;
+
+    const recovered = createMotionEngine(useJointStore, identity);
+    expect(recovered.useMotion.getState().canUndo).toBe(true);
+    recovered.undo();
+    expect(recovered.useMotion.getState().motion.frames).toEqual([]);
+    expect(recovered.useMotion.getState().canRedo).toBe(true);
+
+    const recoveredFuture = createMotionEngine(useJointStore, identity);
+    expect(recoveredFuture.useMotion.getState().motion.frames).toEqual([]);
+    expect(recoveredFuture.useMotion.getState().canRedo).toBe(true);
+    recoveredFuture.redo();
+    expect(recoveredFuture.useMotion.getState().motion.frames).toEqual(keyedFrames);
+
+    recoveredFuture.undo();
+    expect(recoveredFuture.useMotion.getState().motion.frames).toEqual([]);
+    expect(recoveredFuture.useMotion.getState().canRedo).toBe(true);
+    recoveredFuture.seek(0.5);
+    useJointStore.getState().setJointValues({ [jointA]: 7, [jointB]: 8 });
+    recoveredFuture.addKeyframe();
+    const branchedFrames = recoveredFuture.useMotion.getState().motion.frames;
+    expect(branchedFrames).toEqual([{ time_s: 0.5, joints: { [jointA]: 7, [jointB]: 8 } }]);
+    expect(recoveredFuture.useMotion.getState().canRedo).toBe(false);
+
+    const recoveredBranch = createMotionEngine(useJointStore, identity);
+    expect(recoveredBranch.useMotion.getState().motion.frames).toEqual(branchedFrames);
+    expect(recoveredBranch.useMotion.getState().canRedo).toBe(false);
+    recoveredBranch.redo();
+    expect(recoveredBranch.useMotion.getState().motion.frames).toEqual(branchedFrames);
+
+    const legacyIdentity = "legacy-session-format";
+    sessionStorage.setItem(`studio-motion-v1:${legacyIdentity}`, JSON.stringify({ frames, time: 1 }));
+    const legacy = createMotionEngine(useJointStore, legacyIdentity);
+    expect(legacy.useMotion.getState().motion.frames).toEqual(frames);
+    expect(legacy.useMotion.getState().time).toBe(1);
+    expect(legacy.useMotion.getState().autoKey).toBe(false);
+  });
+
+  it("falls back to a compact current-motion session when history exceeds storage quota", () => {
+    const identity = "motion-history-quota-fallback";
+    const key = `studio-motion-v1:${identity}`;
+    const storage = window.sessionStorage;
+    const originalSetItem = storage.setItem.bind(storage);
+    let rejectedHistoryWrite = false;
+    const setItem = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation((storageKey, value) => {
+      const saved = JSON.parse(value);
+      if (storageKey === key && saved.past.length > 0 && !rejectedHistoryWrite) {
+        rejectedHistoryWrite = true;
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      originalSetItem(storageKey, value);
+    });
+    try {
+      const engine = createMotionEngine(useJointStore, identity);
+      engine.loadKeyframes(frames);
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(rejectedHistoryWrite).toBe(true);
+    const saved = JSON.parse(storage.getItem(key) ?? "null");
+    expect(saved.frames).toEqual(frames);
+    expect(saved.past).toEqual([]);
+    expect(saved.future).toEqual([]);
+    const recovered = createMotionEngine(useJointStore, identity);
+    expect(recovered.useMotion.getState().motion.frames).toEqual(frames);
+    expect(recovered.useMotion.getState().canUndo).toBe(false);
+    expect(recovered.useMotion.getState().canRedo).toBe(false);
+  });
+
+  it("skips malformed history entries while recovering valid history and current motion", () => {
+    const identity = "motion-malformed-history";
+    const earlier = { frames: frames.slice(0, 2), time: 1, autoKey: false };
+    const malformed = { frames: [{ time_s: "broken", joints: {} }], time: 0, autoKey: false };
+    sessionStorage.setItem(`studio-motion-v1:${identity}`, JSON.stringify({
+      frames, time: 2, autoKey: true,
+      past: [malformed, earlier],
+      future: [malformed, { frames, time: 2, autoKey: true }],
+    }));
+
+    const recovered = createMotionEngine(useJointStore, identity);
+    expect(recovered.useMotion.getState().motion.frames).toEqual(frames);
+    expect(recovered.useMotion.getState().time).toBe(2);
+    expect(recovered.useMotion.getState().autoKey).toBe(true);
+    expect(recovered.useMotion.getState().canUndo).toBe(true);
+    expect(recovered.useMotion.getState().canRedo).toBe(true);
+
+    recovered.undo();
+    expect(recovered.useMotion.getState().motion.frames).toEqual(earlier.frames);
+    recovered.redo();
+    expect(recovered.useMotion.getState().motion.frames).toEqual(frames);
   });
 
   it("exports dense waypoint poses from sparse curves", () => {

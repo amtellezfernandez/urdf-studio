@@ -127,7 +127,8 @@ export async function readMotionSnapshot(page) {
     const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
       .filter(key => key?.startsWith(prefix));
     if (keys.length !== 1) throw new Error(`Expected one motion recovery entry, found ${keys.length}`);
-    return JSON.parse(sessionStorage.getItem(keys[0]));
+    const saved = JSON.parse(sessionStorage.getItem(keys[0]));
+    return { frames: saved.frames, time: saved.time, autoKey: saved.autoKey };
   }, motionStoragePrefix);
 }
 
@@ -142,9 +143,10 @@ async function readCurvePolyline(page, name) {
     svgs.find(svg => svg.getAttribute("aria-label") === jointName)?.querySelector("polyline")?.getAttribute("points") ?? null, name);
 }
 
-export async function checkRecoveredShoulderKey(page, shoulderName, elbowName) {
+export async function checkRecoveredShoulderKey(page, shoulderName, elbowName, onRecoveredStep) {
   const dock = page.getByRole("region", { name: "Motion dock" });
   const autoKey = dock.getByRole("button", { name: "Auto Key", exact: true });
+  const playhead = dock.getByRole("spinbutton", { name: "Playhead time in seconds" });
   const original = await readMotionSnapshot(page);
   expect(original.autoKey).toBe(true);
   await expect(autoKey).toHaveAttribute("aria-pressed", "true");
@@ -186,15 +188,28 @@ export async function checkRecoveredShoulderKey(page, shoulderName, elbowName) {
     await expect.poll(() => readCurveButtons(page, elbowName)).toEqual(elbowKeys);
     await expect.poll(() => readCurvePolyline(page, elbowName)).toBe(elbowPolyline);
     await expect.poll(() => readCurveButtons(page, shoulderName)).toEqual(displayedShoulderLabels);
+    await expect.poll(async () => Number(await playhead.inputValue())).toBe(expected.time);
     await expect(autoKey).toHaveAttribute("aria-pressed", "true");
   };
+  const checkUndoRedo = async onStep => {
+    const undo = dock.getByRole("button", { name: "Undo motion", exact: true });
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await assertState(original, shoulderKeys);
+    await onStep?.("undo", original.time);
+    const redo = dock.getByRole("button", { name: "Redo motion", exact: true });
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await assertState(exactEdited, expectedShoulderLabels);
+    await onStep?.("redo", exactEdited.time);
+  };
   await assertState(exactEdited, expectedShoulderLabels);
-  await dock.getByRole("button", { name: "Undo motion", exact: true }).click();
-  await assertState(original, shoulderKeys);
-  await dock.getByRole("button", { name: "Redo motion", exact: true }).click();
-  await assertState(exactEdited, expectedShoulderLabels);
+  await checkUndoRedo();
   await page.reload();
   await expect(dock).toBeVisible({ timeout: 60000 });
+  await expect(page.locator("span[title]").filter({ hasText: shoulderName }).first()).toBeVisible({ timeout: 60000 });
   await expect.poll(() => readCurveButtons(page, shoulderName), { timeout: 60000 }).toEqual(expectedShoulderLabels);
   await assertState(exactEdited, expectedShoulderLabels);
+  await onRecoveredStep?.("recovered", exactEdited.time);
+  await checkUndoRedo(onRecoveredStep);
 }
