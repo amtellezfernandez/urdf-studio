@@ -5,6 +5,16 @@ import { jointHistoryCommand } from "../../../public/studioViewport.js";
 type JointState = { jointValues: Record<string, number> };
 type JointDrag = { joint: string; before: number; after: number };
 
+type RecordDrag = (joint: string, before: number, after: number) => void;
+
+// The sidebar and viewer are siblings. Route completed gestures to the active
+// viewer for this store without sharing history between robot sessions.
+const recorders = new WeakMap<object, RecordDrag>();
+
+export function recordSidebarDrag(store: object, joint: string, before: number, after: number) {
+  recorders.get(store)?.(joint, before, after);
+}
+
 export function useJointDragUndo(
   source: object | null,
   store: { subscribe: (listener: (state: JointState, previous: JointState) => void) => () => void },
@@ -31,6 +41,14 @@ export function useJointDragUndo(
     if (history.current.length > 50) history.current.shift();
     cursor.current = history.current.length;
   }, []);
+
+  useEffect(() => {
+    if (!source) return;
+    recorders.set(store, record);
+    return () => {
+      if (recorders.get(store) === record) recorders.delete(store);
+    };
+  }, [source, store, record]);
 
   const apply = useCallback((redo: boolean) => {
     const drag = history.current[redo ? cursor.current : cursor.current - 1];

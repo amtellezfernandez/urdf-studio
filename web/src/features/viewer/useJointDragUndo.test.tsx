@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { createStore } from "zustand";
-import { useJointDragUndo } from "./useJointDragUndo";
+import { recordSidebarDrag, useJointDragUndo } from "./useJointDragUndo";
 
 it("discards redo after a sidebar edit even if the angle returns to its previous value", () => {
   const store = createStore(() => ({ jointValues: { wrist: 1 } }));
@@ -21,6 +21,16 @@ it("discards redo after a sidebar edit even if the angle returns to its previous
   act(() => root.render(<Harness />));
   try {
     history!.record("wrist", 0, 1);
+    edit(2);
+    recordSidebarDrag(store, "wrist", 1, 2);
+    expect(history!.apply(false)).toBe(true);
+    expect(store.getState().jointValues.wrist).toBe(1);
+    expect(history!.apply(false)).toBe(true);
+    expect(store.getState().jointValues.wrist).toBe(0);
+    expect(history!.apply(true)).toBe(true);
+    expect(history!.apply(true)).toBe(true);
+    expect(store.getState().jointValues.wrist).toBe(2);
+    expect(history!.apply(false)).toBe(true);
     expect(history!.apply(false)).toBe(true);
     expect(history!.apply(true)).toBe(true);
     expect(history!.apply(false)).toBe(true);

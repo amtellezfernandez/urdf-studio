@@ -1,4 +1,4 @@
-import { workspaceAction, editMotionLimits, checkMotionLimits, checkViewportDrag } from "./workspace-actions.mjs";
+import { checkDragHistory, workspaceAction, editMotionLimits, checkMotionLimits, checkViewportDrag } from "./workspace-actions.mjs";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { test } from "node:test";
@@ -173,6 +173,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await workspaceAction(page, "Save");
   await recover(saved);
   await checkMotionLimits(page);
+  await checkDragHistory(page, slider, pose);
   const recoveredPoint = await shoulderPoint();
   expect(recoveredPoint).toBeDefined();
   await drag(recoveredPoint, saved.shoulder, -1);

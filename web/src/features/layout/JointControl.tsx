@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { recordSidebarDrag } from "@/features/viewer/useJointDragUndo";
 import { JointValueRow } from "@/features/layout/JointValueRow";
 import { NumberInput } from "@/shared/ui/number-input";
 import { Button } from "@/shared/ui/button";
@@ -62,6 +63,7 @@ import type { URDFRobot } from "urdf-loader";
 interface JointControlProps {
   cardinalAxesOnly?: boolean;
   jointName: string;
+  dragHistory?: { store: object; path: string };
   jointInfo?: JointLimitInfo & { effort?: number | null };
   jointAxis?: JointAxisInfo;
   currentValue?: number;
@@ -175,6 +177,7 @@ const JointDynamicLimitField = ({
 
 export const JointControl = ({
   cardinalAxesOnly = false,
+  dragHistory,
   jointName,
   jointInfo,
   jointAxis,
@@ -638,6 +641,9 @@ export const JointControl = ({
             velocity={velocityLimit}
             range={range}
             onValueChange={onValueChange}
+            onDragEnd={(before, after) => recordSidebarDrag(
+              dragHistory?.store ?? useJointStore, dragHistory?.path ?? jointName, before, after
+            )}
             onDragChange={currentValue === undefined ? setSliderDragging : undefined}
           />
 

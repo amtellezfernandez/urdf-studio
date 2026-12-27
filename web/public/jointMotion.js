@@ -37,9 +37,11 @@ export function createJointDrag(initial, velocity, apply, batch = false) {
       else advance();
     },
     stop(flush = false) {
+      if (stopped) return current;
       stopped = true;
       if (frame !== null) cancelAnimationFrame(frame);
       if (flush && current !== target) advance();
+      return current;
     },
   };
 }

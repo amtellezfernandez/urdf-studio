@@ -1,4 +1,4 @@
-import { workspaceAction, editMotionLimits, checkMotionLimits, checkViewportDrag } from "./workspace-actions.mjs";
+import { checkDragHistory, workspaceAction, editMotionLimits, checkMotionLimits, checkViewportDrag } from "./workspace-actions.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -132,6 +132,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await page.getByText("joint_2", { exact: true }).first().click();
   await checkMotionLimits(page);
   await expect.poll(async () => Number(await pivot.inputValue())).toBeCloseTo(newPivot, 6);
+  await checkDragHistory(page, slider, () => recoveredFrame.evaluate(readPose));
   await workspaceAction(page, "Revert");
   const revertedViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
   const revertedFrame = await revertedViewer.contentFrame();

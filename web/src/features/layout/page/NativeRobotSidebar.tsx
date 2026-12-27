@@ -202,6 +202,7 @@ export const NativeRobotSidebar = ({
                 <JointControl
                   key={selectedJoint.path}
                   jointName={selectedJoint.name}
+                  dragHistory={{ store: useNativeRobotStructureStore, path: selectedJoint.path }}
                   jointInfo={jointInfo(selectedJoint)}
                   jointAxis={selectedJoint.axis ? { xyz: selectedJoint.axis } : undefined}
                   angleUnit={angleUnit}

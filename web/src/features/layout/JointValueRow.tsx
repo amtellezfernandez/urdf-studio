@@ -15,11 +15,12 @@ type JointValueRowProps = {
   velocity?: number | null;
   range: JointValueRange;
   onValueChange: (value: number) => void;
+  onDragEnd?: (before: number, after: number) => void;
   onDragChange?: (active: boolean) => void;
 };
 
 export function JointValueRow({
-  jointName, jointType: currentType, angleUnit: preferredUnit, value, velocity, range, onValueChange, onDragChange,
+  jointName, jointType: currentType, angleUnit: preferredUnit, value, velocity, range, onValueChange, onDragEnd, onDragChange,
 }: JointValueRowProps) {
   const { displayMin: min, displayMax: max, clampLower, clampUpper } = range;
   const linear = currentType === "prismatic";
@@ -37,6 +38,7 @@ export function JointValueRow({
             label={`Move ${jointName}`}
             velocity={velocity}
             onDragChange={onDragChange}
+            onDragEnd={onDragEnd}
             value={[value]}
             onValueChange={(nextSliderValue) => {
               if (isFixedJoint) return;

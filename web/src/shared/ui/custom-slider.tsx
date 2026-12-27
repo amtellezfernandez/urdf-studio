@@ -8,6 +8,7 @@ import jointColors from "@/shared/joint_colors.json";
 interface CustomSliderProps {
   label: string;
   velocity?: number | null;
+  onDragEnd?: (before: number, after: number) => void;
   onDragChange?: (active: boolean) => void;
   value: number[];
   onValueChange: (value: number[]) => void;
@@ -20,10 +21,11 @@ interface CustomSliderProps {
 }
 
 export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
-  ({ label, velocity, onDragChange, value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
+  ({ label, velocity, onDragEnd, onDragChange, value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
     const grabOffset = React.useRef(0);
     const grabStart = React.useRef<number | null>(null);
     const [drag, setDrag] = React.useState<{ min: number; max: number; value: number } | null>(null);
+    const initial = React.useRef(0);
     const motion = React.useRef<ReturnType<typeof createJointDrag> | null>(null);
     const change = React.useRef(onValueChange);
     React.useLayoutEffect(() => { change.current = onValueChange; }, [onValueChange]);
@@ -62,10 +64,11 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
 
     const finish = () => {
       if (!motion.current) return;
-      motion.current.stop(true);
+      const after = motion.current.stop(true);
       motion.current = null;
       onDragChange?.(false);
       setDrag(null);
+      onDragEnd?.(initial.current, after);
     };
 
     return (
@@ -102,6 +105,7 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
           grabStart.current = Math.abs(offset) <= 6 ? event.clientX : null;
           grabOffset.current = grabStart.current !== null ? offset : 0;
           event.currentTarget.setPointerCapture(event.pointerId);
+          initial.current = current;
           motion.current = createJointDrag(current, velocity, (next: number) => {
             setDrag({ min: lower, max: upper, value: next });
             change.current([next]);

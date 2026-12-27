@@ -43,3 +43,32 @@ export async function checkViewportDrag(page, slider, box, point, direction, lim
     page.mouse.move(box.x + point.x, box.y + point.y + direction * box.height),
     limit, velocity, direction === -1);
 }
+
+export async function checkDragHistory(page, slider, readPose) {
+  const angle = async () => Number(await slider.getAttribute("aria-valuenow"));
+  const before = await angle();
+  const original = await readPose();
+  const box = await slider.boundingBox();
+  const lower = Number(await slider.getAttribute("aria-valuemin"));
+  const upper = Number(await slider.getAttribute("aria-valuemax"));
+  const x = box.x + box.width * (before - lower) / (upper - lower);
+  const y = box.y + box.height / 2;
+  const direction = before > (lower + upper) / 2 ? -1 : 1;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + direction * box.width * 0.15, y, { steps: 5 });
+  await expect.poll(async () => Math.abs(await angle() - before)).toBeGreaterThan(0.05);
+  await page.mouse.up();
+  const after = await angle();
+  await expect.poll(readPose).not.toEqual(original);
+  const changed = await readPose();
+  for (const [shortcut, value, pose] of [
+    ["Control+z", before, original],
+    ["Control+Shift+z", after, changed],
+    ["Control+z", before, original],
+  ]) {
+    await page.keyboard.press(shortcut);
+    await expect.poll(angle).toBeCloseTo(value, 6);
+    await expect.poll(readPose, { timeout: 15000 }).toEqual(pose);
+  }
+}

@@ -1,4 +1,4 @@
-import { workspaceAction } from "./workspace-actions.mjs";
+import { checkDragHistory, workspaceAction } from "./workspace-actions.mjs";
 import assert from "node:assert/strict";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -161,6 +161,11 @@ endsolid plate`);
   await workspaceAction(page, "Save");
   await rm(folder, { recursive: true });
   const recovered = await reloadDraft(page, vertices, moved);
+  await page.getByText("shoulder", { exact: true }).first().click();
+  await checkDragHistory(page, page.getByRole("slider", { name: "Move shoulder" }), async () => {
+    const current = await pose(page);
+    return current.rendered.map(value => Math.round(value * 1000));
+  });
   await moveJoint(page, "shoulder", 1.1);
   const updated = await settledPose(page, 1.1, -0.7);
   assertFrame(updated.elbowFrame, recovered.elbowFrame, "Elbow relative to the arm");

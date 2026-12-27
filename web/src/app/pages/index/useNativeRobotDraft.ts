@@ -27,6 +27,7 @@ type StoredNativeDraft = {
   url?: string;
   files: Array<{ path: string; blob: Blob }>;
   jointValues?: Record<string, number>;
+  selectedPath?: string | null;
   jointEdits?: NativeRobotSource["jointEdits"];
   checkpoint?: NativeCheckpoint;
   urdfCheckpoint?: UrdfCheckpoint;
@@ -56,6 +57,7 @@ const writeDraft = async (source: NativeRobotSource, draftId: string, checkpoint
     url: source.url,
     files,
     checkpoint,
+    selectedPath: source.selectedPath,
     jointValues: source.jointValues,
     jointEdits: source.jointEdits,
     draftId,
@@ -70,6 +72,7 @@ const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
   label: draft.label,
   url: draft.url,
   jointValues: draft.jointValues,
+  selectedPath: draft.selectedPath,
   jointEdits: draft.jointEdits,
   files: draft.files.map(({ path, blob }) => {
     const file = new File([blob], path.split("/").pop() || "asset", { type: blob.type });
