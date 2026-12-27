@@ -425,7 +425,7 @@ async function main() {
   });
   
   // Set environment variables if tokens exist
-  const env = managedProcessEnv(applyRuntimeEnvOverrides(process.env, runtimeConfig));
+  const env = managedProcessEnv(applyRuntimeEnvOverrides(process.env, runtimeConfig, { preview: !verbose }));
   const rosUrdfdomCandidates = [
     '/opt/ros/jazzy/lib/x86_64-linux-gnu',
     '/opt/ros/rolling/lib/x86_64-linux-gnu',
@@ -452,8 +452,6 @@ async function main() {
   }
   
   if (!verbose) {
-    env.URDF_STUDIO_PREVIEW = "1";
-    env.VITE_API_BASE_URL = "/api";
     await ensurePreviewBuild(rootDir, env, async () => {
       log("  Building Studio…", colors.gray);
       const build = spawnNpm(["run", "build"], { cwd: rootDir, env, stdio: "pipe" });

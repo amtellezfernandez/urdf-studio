@@ -438,7 +438,7 @@ export function buildFrontendReadyUrl(runtimeConfig) {
   return `http://${formatHostForUrl(readyHost)}:${runtimeConfig.web.port}`;
 }
 
-export function applyRuntimeEnvOverrides(env, runtimeConfig) {
+export function applyRuntimeEnvOverrides(env, runtimeConfig, { preview = false } = {}) {
   const runtimeUrls = buildRuntimeUrls(runtimeConfig);
   const ikdApproachWsUrl = `ws://${formatHostForUrl(runtimeConfig.ikd.host)}:${runtimeConfig.ikd.port}/approach/ws`;
   return {
@@ -451,7 +451,8 @@ export function applyRuntimeEnvOverrides(env, runtimeConfig) {
     URDF_API_BIND_HOST: runtimeConfig.api.bindHost,
     URDF_IKD_HOST: runtimeConfig.ikd.host,
     URDF_IKD_PORT: String(runtimeConfig.ikd.port),
-    VITE_API_BASE_URL: runtimeUrls.apiBaseUrl,
+    ...(preview ? { URDF_STUDIO_PREVIEW: "1" } : {}),
+    VITE_API_BASE_URL: preview ? "/api" : runtimeUrls.apiBaseUrl,
     VITE_IKD_BASE_URL: runtimeUrls.ikdBaseUrl,
     VITE_IKD_WS_URL: runtimeUrls.ikdWsUrl,
     VITE_IKD_APPROACH_WS_URL: ikdApproachWsUrl,
