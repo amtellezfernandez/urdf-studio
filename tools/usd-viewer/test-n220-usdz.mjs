@@ -1,3 +1,4 @@
+import { workspaceAction } from "./workspace-actions.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -103,6 +104,11 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   }).toBeGreaterThan(0.01);
   assert.ok(error(shoulderOnly.shoulder, edited.shoulder) < tolerance);
 
+  await workspaceAction(page, "Save");
+  const elbow = page.getByRole("slider", { name: "Move joint_3" });
+  await elbow.press("PageDown");
+  await expect.poll(async () => error((await frame.evaluate(readPose)).elbow, edited.elbow)).toBeGreaterThan(0.01);
+  const latest = await frame.evaluate(readPose);
   await page.reload();
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: "Recover", exact: true }).click();
@@ -110,12 +116,18 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   const recoveredFrame = await recoveredViewer.contentFrame();
   await expect.poll(async () => {
     const pose = await recoveredFrame.evaluate(readPose);
+    return pose ? error(latest.elbow, pose.elbow) : Infinity;
+  }, { timeout: 45000 }).toBeLessThan(tolerance);
+  await workspaceAction(page, "Revert");
+  const revertedViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
+  const revertedFrame = await revertedViewer.contentFrame();
+  await expect.poll(async () => {
+    const pose = await revertedFrame.evaluate(readPose);
     return pose ? Math.max(error(edited.shoulder, pose.shoulder), error(edited.elbow, pose.elbow)) : Infinity;
-  }, { timeout: 45000, message: "Recover both edited world transforms after reload" }).toBeLessThan(tolerance);
+  }, { timeout: 45000, message: "Revert both world transforms after reload" }).toBeLessThan(tolerance);
 
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Export USDZ", exact: true }).click();
+  await workspaceAction(page, "Export USDZ");
   const packageFile = await download;
   assert.match(packageFile.suggestedFilename(), /\.usdz$/i);
   await packageFile.saveAs(join(second, "second.usdz"));

@@ -1,5 +1,5 @@
 import { saveConvertedUrdf, useNativeRobotDraft, type ConvertedUrdf } from "@/app/pages/index/useNativeRobotDraft";
-import { useLocalUrdfDraft } from "@/app/pages/index/useLocalUrdfDraft";
+import { useLocalUrdfDraft, type UrdfCheckpoint } from "@/app/pages/index/useLocalUrdfDraft";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { base64ToBlob } from "@/shared/lib/blobEncoding";
 import { useJointStore } from "@/shared/store/useJointStore";
@@ -297,6 +297,14 @@ const Index = () => {
   });
   const [hasWorldOnlyContent, setHasWorldOnlyContent] = useState(false);
   const [nativeRobotSource, setNativeRobotSource] = useState<NativeRobotSource | null>(null);
+  const [savedPose, setSavedPose] = useState<Record<string, number>>();
+  const recoveredCheckpoint = useRef<UrdfCheckpoint | undefined>(undefined);
+  useEffect(() => {
+    const checkpoint = recoveredCheckpoint.current;
+    recoveredCheckpoint.current = undefined;
+    setSavedPose(checkpoint?.jointValues);
+    if (checkpoint) setSavedVizUrdfContent(checkpoint.content);
+  }, [urdfLoadRevision, setSavedVizUrdfContent]);
   const pendingPose = useRef<Record<string, number> | null>(null);
   const convertedWorkspace = useRef(false);
   const converting = useRef(false);
@@ -304,6 +312,7 @@ const Index = () => {
   currentSource.current = nativeRobotSource;
   const openConvertedUrdf = useCallback((source: ConvertedUrdf) => {
     loadUrdfText(source.urdf, { filename: source.filename, meshFiles: source.meshFiles });
+    recoveredCheckpoint.current = source.checkpoint;
     pendingPose.current = source.jointValues;
     convertedWorkspace.current = true;
     setNativeRobotSource(null);
@@ -319,7 +328,8 @@ const Index = () => {
     content: vizUrdfContent,
     loadRevision: urdfLoadRevision,
     selectedJoint,
-    onRecoverPose: (values, joint) => {
+    onRecoverPose: (values, joint, checkpoint) => {
+      recoveredCheckpoint.current = checkpoint;
       pendingPose.current = values;
       setJointValues(values);
       if (joint && Number.isFinite(values[joint])) setSelectedJoint(joint);
@@ -333,6 +343,7 @@ const Index = () => {
     loadUrdfText,
   });
   const {
+    saveNative, revertNative, canRevertNative,
     discardNativeRobotDraft,
     recoverNativeRobot,
     recoveryDraft: nativeRecoveryDraft,
@@ -567,43 +578,61 @@ const Index = () => {
     hasCamerasToExport,
   } = useCameraExportActions({ cameras });
   const canRevert = useMemo(
-    () => Boolean(savedVizUrdfContent && savedVizUrdfContent !== vizUrdfContent),
-    [savedVizUrdfContent, vizUrdfContent],
+    () => Boolean(savedVizUrdfContent && (savedPose || savedVizUrdfContent !== vizUrdfContent)),
+    [savedVizUrdfContent, vizUrdfContent, savedPose],
   );
-  const saveWorkspace = useCallback(async (content: string) => {
+  const saveWorkspace = useCallback(async (content: string, manual = true) => {
+    const jointValues = pendingPose.current ?? useJointStore.getState().jointValues;
+    const checkpoint = manual ? { content, jointValues } : undefined;
     try {
       if (convertedWorkspace.current && urdfFile) {
         await saveConvertedUrdf({
           filename: activeUrdfPath || urdfFile.name,
           urdf: content,
           meshFiles,
-          jointValues: pendingPose.current ?? useJointStore.getState().jointValues,
+          jointValues,
+          checkpoint: checkpoint ?? (savedPose ? { content: savedVizUrdfContent, jointValues: savedPose } : undefined),
         });
       } else {
-        await saveLocalDraft(content);
+        await saveLocalDraft(content, checkpoint);
       }
     } catch {
       toast.error("Could not save this URDF and its meshes in browser storage.");
       return;
     }
+    if (!manual) return;
+    setSavedPose(jointValues);
     setSavedVizUrdfContent(content);
     toast.success("Changes saved");
-  }, [activeUrdfPath, meshFiles, saveLocalDraft, setSavedVizUrdfContent, urdfFile]);
+  }, [activeUrdfPath, meshFiles, saveLocalDraft, setSavedVizUrdfContent, urdfFile, savedPose, savedVizUrdfContent]);
   const handleSave = useCallback(() => {
+    if (nativeRobotSource) {
+      void saveNative().then(() => toast.success("Changes saved"))
+        .catch(() => toast.error("Could not save this robot and its pose in browser storage."));
+      return;
+    }
     if (!vizUrdfContent) {
       toast.error("No URDF content to save");
       return;
     }
     void saveWorkspace(vizUrdfContent);
-  }, [saveWorkspace, vizUrdfContent]);
+  }, [saveWorkspace, vizUrdfContent, nativeRobotSource, saveNative]);
   const handleRevert = useCallback(() => {
+    if (nativeRobotSource) {
+      revertNative();
+      return;
+    }
     if (!savedVizUrdfContent) {
       toast.error("No saved URDF content found");
       return;
     }
-    updateUrdfFileWithCollaboration(savedVizUrdfContent);
+    if (savedPose) {
+      pendingPose.current = savedVizUrdfContent !== vizUrdfContent ? savedPose : null;
+      setJointValues(savedPose);
+    }
+    if (savedVizUrdfContent !== vizUrdfContent) updateUrdfFileWithCollaboration(savedVizUrdfContent);
     toast.success("Reverted to last saved file");
-  }, [savedVizUrdfContent, updateUrdfFileWithCollaboration]);
+  }, [savedVizUrdfContent, updateUrdfFileWithCollaboration, savedPose, setJointValues, vizUrdfContent, nativeRobotSource, revertNative]);
   // Object creation state
   const {
     isOpen: objectCreatorOpen,
@@ -1500,7 +1529,7 @@ const Index = () => {
       : undefined,
     onSave: handleSave,
     onRevert: handleRevert,
-    canRevert,
+    canRevert: nativeRobotSource ? canRevertNative : canRevert,
     onResetRotation: handleResetRotation,
     hasRotationChanges,
     onCanonicalOrder: handleCanonicalOrder,
@@ -1797,7 +1826,7 @@ const Index = () => {
     onVizUrdfChange: (content: string) => {
       if (convertedWorkspace.current) {
         pendingPose.current = useJointStore.getState().jointValues;
-        void saveWorkspace(content);
+        void saveWorkspace(content, false);
       }
       handleVizUrdfChange(content);
     },

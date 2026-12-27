@@ -4,10 +4,13 @@ import { API_BASE_URL } from "@/shared/config/api";
 import { DropdownMenuItem } from "@/shared/ui/dropdown-menu";
 import type { NativeRobotSource } from "../NativeRobotViewer";
 import { useNativeRobotStructureStore } from "../nativeRobotStructure";
-import { FileMenu } from "./FileUtilsMenus";
+import type { TopNavBarProps } from "./types";
+import { FileMenu, SaveActions } from "./FileUtilsMenus";
 import { menuItemClass } from "./menuStyles";
 
-export function NativeFileMenu({ source }: { source: NativeRobotSource }) {
+export function NativeFileMenu({
+  source, onSave, onRevert, canRevert,
+}: Pick<TopNavBarProps, "onSave" | "onRevert" | "canRevert"> & { source: NativeRobotSource }) {
   const structure = useNativeRobotStructureStore(state => state.structure);
   const jointValues = useNativeRobotStructureStore(state => state.jointValues);
   const jointEdits = useNativeRobotStructureStore(state => state.jointEdits);
@@ -72,7 +75,7 @@ export function NativeFileMenu({ source }: { source: NativeRobotSource }) {
     <FileMenu>
       {source.format === "MJCF" ? (
         <DropdownMenuItem className={menuItemClass} disabled={!structure} onClick={saveXml}>
-          Save XML
+          Export XML
         </DropdownMenuItem>
       ) : (
         <>
@@ -82,13 +85,14 @@ export function NativeFileMenu({ source }: { source: NativeRobotSource }) {
           </DropdownMenuItem>
           <DropdownMenuItem className={menuItemClass} disabled={!structure || saving !== null}
             onClick={() => savePose("layer")} title="Save beside the source USD and reopen their folder">
-            {saving === "layer" ? "Saving…" : "Save USD pose layer"}
+            {saving === "layer" ? "Saving…" : "Export USD pose layer"}
           </DropdownMenuItem>
           <DropdownMenuItem className={menuItemClass} disabled={!structure} onClick={handleDownloadPoseState}>
             Download pose state
           </DropdownMenuItem>
         </>
       )}
+      <SaveActions onSave={onSave} onRevert={onRevert} canRevert={canRevert} disabled={!structure} />
     </FileMenu>
   );
 }

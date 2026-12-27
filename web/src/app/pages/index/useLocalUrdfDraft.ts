@@ -8,7 +8,10 @@ const DRAFT_KEY = "local-urdf";
 const POSE_KEY = "urdfstudio-local-urdf-pose";
 const SAVE_DELAY_MS = 600;
 
+export type UrdfCheckpoint = { content: string; jointValues: Record<string, number> };
+
 type LocalUrdfDraft = LoadUrdfTextOptions & {
+  checkpoint?: UrdfCheckpoint;
   content: string;
   filename: string;
   savedAt: string;
@@ -22,7 +25,7 @@ type LocalUrdfDraftParams = LoadUrdfTextOptions & {
   content: string;
   loadRevision: number;
   selectedJoint: string | null;
-  onRecoverPose: (values: Record<string, number>, joint: string | null) => void;
+  onRecoverPose: (values: Record<string, number>, joint: string | null, checkpoint?: UrdfCheckpoint) => void;
   loadUrdfText: (content: string, options: LoadUrdfTextOptions) => void;
 };
 
@@ -33,6 +36,8 @@ export function useLocalUrdfDraft({
   const [draft, setDraft] = useState<LocalUrdfDraft | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const draftId = useRef<string | undefined>(undefined);
+  const checkpoint = useRef<UrdfCheckpoint | undefined>(undefined);
+  const recovering = useRef(false);
   const selection = useRef(selectedJoint);
   const savePose = useCallback((values: Record<string, number>) => {
     try {
@@ -46,6 +51,8 @@ export function useLocalUrdfDraft({
 
   useEffect(() => {
     if (!enabled) return;
+    if (!recovering.current) checkpoint.current = undefined;
+    recovering.current = false;
     const id = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
     draftId.current = id;
     // Keep rapid joint updates independent of the much larger mesh snapshot.
@@ -72,16 +79,19 @@ export function useLocalUrdfDraft({
     return () => { cancelled = true; };
   }, [hasEnteredWorkspace]);
 
-  const save = useCallback(async (urdf: string) => {
+  const save = useCallback(async (urdf: string, manual?: UrdfCheckpoint) => {
     if (!enabled || !filename || !urdf.trim()) return;
     window.clearTimeout(timer.current);
     // Keep the text, original path and all mesh aliases in a single transaction.
+    const id = draftId.current;
     await storeDraft(DRAFT_KEY, {
+      checkpoint: manual ?? checkpoint.current,
       content: urdf, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments,
-      draftId: draftId.current,
+      draftId: id,
       jointValues: useJointStore.getState().jointValues,
       savedAt: new Date().toISOString(),
     });
+    if (manual && id === draftId.current) checkpoint.current = manual;
   }, [enabled, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments]);
 
   useEffect(() => {
@@ -114,8 +124,10 @@ export function useLocalUrdfDraft({
         if (typeof pose.selectedJoint === "string") joint = pose.selectedJoint;
       }
     } catch { /* The full draft includes the pose at the last snapshot. */ }
+    recovering.current = true;
+    checkpoint.current = draft.checkpoint;
     loadUrdfText(content, { filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments });
-    if (values) onRecoverPose(values, joint);
+    onRecoverPose(values ?? {}, joint, draft.checkpoint);
     setDraft(null);
     toast.success("Recovered local URDF draft");
   };

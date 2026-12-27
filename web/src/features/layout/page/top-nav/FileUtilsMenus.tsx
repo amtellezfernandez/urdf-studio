@@ -83,17 +83,7 @@ export function FileUtilsMenus({
               Export Assembly URDF
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem onClick={onSave} className={menuItemClass}>
-            Save
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={onRevert}
-            disabled={!canRevert}
-            className={cn(menuItemClass, !canRevert && "opacity-50 cursor-not-allowed")}
-            title="Reloads the last saved file"
-          >
-            Revert
-          </DropdownMenuItem>
+          <SaveActions onSave={onSave} onRevert={onRevert} canRevert={canRevert} />
           <DropdownMenuItem
             onClick={onResetRotation}
             disabled={!hasRotationChanges}
@@ -169,5 +159,25 @@ export function FileMenu({ children }: { children: ReactNode }) {
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+export function SaveActions({
+  onSave, onRevert, canRevert, disabled,
+}: Pick<TopNavBarProps, "onSave" | "onRevert" | "canRevert"> & { disabled?: boolean }) {
+  return (
+    <>
+      <DropdownMenuItem onClick={onSave} disabled={disabled} className={menuItemClass}>
+        Save
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={onRevert}
+        disabled={disabled || !canRevert}
+        className={cn(menuItemClass, !canRevert && "opacity-50 cursor-not-allowed")}
+        title="Restore the last saved robot and pose"
+      >
+        Revert
+      </DropdownMenuItem>
+    </>
   );
 }

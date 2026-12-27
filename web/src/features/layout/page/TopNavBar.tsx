@@ -277,7 +277,10 @@ export const TopNavBar = (props: TopNavBarProps) => {
       </Link>
 
       <div className="flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden">
-        {props.nativeRobotSource && <NativeFileMenu source={props.nativeRobotSource} />}
+        {props.nativeRobotSource && (
+          <NativeFileMenu source={props.nativeRobotSource} onSave={props.onSave}
+            onRevert={props.onRevert} canRevert={props.canRevert} />
+        )}
         {props.onConvertNativeUsdToUrdf && (
           <button type="button" className="shrink-0 px-2 text-xs" title="Open source kinematics in the URDF editor" onClick={props.onConvertNativeUsdToUrdf}>Convert to URDF</button>
         )}

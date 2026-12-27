@@ -12,6 +12,7 @@ export type NativeRobotFormat = "MJCF" | "USD";
 
 export type NativeRobotSource = {
   format: NativeRobotFormat;
+  viewerRevision?: number;
   files: File[];
   primaryPath: string;
   label: string;

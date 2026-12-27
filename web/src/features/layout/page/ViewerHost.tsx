@@ -57,7 +57,7 @@ export const ViewerHost = ({
   });
 
   if (nativeRobotSource) {
-    return <NativeRobotViewer source={nativeRobotSource} />;
+    return <NativeRobotViewer key={nativeRobotSource.viewerRevision} source={nativeRobotSource} />;
   }
 
   const usesRosVizRuntime = runtimeDecision.runtime === "rosViz";

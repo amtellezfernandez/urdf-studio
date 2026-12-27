@@ -1,3 +1,4 @@
+import { workspaceAction } from "./workspace-actions.mjs";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { test } from "node:test";
@@ -168,6 +169,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   };
   await drag(point, (await pose()).shoulder);
   const saved = await pose();
+  await workspaceAction(page, "Save");
   await recover(saved);
   const recoveredPoint = await shoulderPoint();
   expect(recoveredPoint).toBeDefined();
@@ -182,6 +184,9 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await expect.poll(pose).toEqual(updated);
   await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(updated.shoulder, 5);
   await recover(updated);
+  await workspaceAction(page, "Revert");
+  await expect.poll(pose, { timeout: 30000 }).toEqual(saved);
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.shoulder, 5);
   const editor = page.getByTitle("Joint Editor (left_shoulder_pitch_joint)");
   await expect(editor).toBeVisible();
   const axis = page.getByRole("combobox", { name: "Joint axis" });
@@ -200,8 +205,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   const expected = { axis: newAxis === "X-axis" ? [1, 0, 0] : [0, 1, 0], limits: [-1.2, 1.3] };
   await expect.poll(settings).toEqual(expected);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "File", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Save XML", exact: true }).click();
+  await workspaceAction(page, "Export XML");
   const xml = await download;
   const folder = await mkdtemp(join(tmpdir(), "studio-g1-"));
   t.after(() => rm(folder, { recursive: true, force: true }));

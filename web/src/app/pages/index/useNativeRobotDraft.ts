@@ -3,6 +3,7 @@ import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobot
 import { clearDraft, readDraft, storeDraft } from "@/app/pages/index/robotDraftStorage";
 import { toast } from "sonner";
 import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
+import type { UrdfCheckpoint } from "./useLocalUrdfDraft";
 import type { MeshFiles } from "@/shared/types/feature";
 
 export type ConvertedUrdf = {
@@ -10,6 +11,7 @@ export type ConvertedUrdf = {
   urdf: string;
   meshFiles: MeshFiles;
   jointValues: Record<string, number>;
+  checkpoint?: UrdfCheckpoint;
 };
 
 const NATIVE_DRAFT_STORAGE = {
@@ -26,6 +28,8 @@ type StoredNativeDraft = {
   files: Array<{ path: string; blob: Blob }>;
   jointValues?: Record<string, number>;
   jointEdits?: NativeRobotSource["jointEdits"];
+  checkpoint?: NativeCheckpoint;
+  urdfCheckpoint?: UrdfCheckpoint;
   draftId?: string;
   savedAt: string;
 };
@@ -35,12 +39,15 @@ export const saveConvertedUrdf = (source: ConvertedUrdf) => storeDraft(NATIVE_DR
   primaryPath: source.filename,
   label: source.filename,
   urdf: source.urdf,
+  urdfCheckpoint: source.checkpoint,
   files: Object.entries(source.meshFiles).map(([path, blob]) => ({ path, blob })),
   jointValues: source.jointValues,
   savedAt: new Date().toISOString(),
 });
 
-const writeDraft = async (source: NativeRobotSource, draftId: string): Promise<void> => {
+type NativeCheckpoint = Pick<NativeRobotSource, "jointValues" | "jointEdits" | "selectedPath">;
+
+const writeDraft = async (source: NativeRobotSource, draftId: string, checkpoint?: NativeCheckpoint): Promise<void> => {
   const files = source.files.map((file) => ({ path: file.webkitRelativePath || file.name, blob: file }));
   const draft: StoredNativeDraft = {
     format: source.format,
@@ -48,6 +55,7 @@ const writeDraft = async (source: NativeRobotSource, draftId: string): Promise<v
     label: source.label,
     url: source.url,
     files,
+    checkpoint,
     jointValues: source.jointValues,
     jointEdits: source.jointEdits,
     draftId,
@@ -85,6 +93,9 @@ export const useNativeRobotDraft = ({
   setHasWorldOnlyContent,
   setNativeRobotSource,
 }: UseNativeRobotDraftParams) => {
+  const [checkpoint, setCheckpoint] = useState<NativeCheckpoint>();
+  const active = useRef<{ source: NativeRobotSource; id: string } | null>(null);
+  const restored = useRef<NativeCheckpoint | undefined>(undefined);
   const promptShownRef = useRef(false);
   const [recoveryDraft, setRecoveryDraft] = useState<StoredNativeDraft | null>(null);
 
@@ -103,10 +114,18 @@ export const useNativeRobotDraft = ({
   }, [hasEnteredWorkspace]);
 
   useEffect(() => {
-    if (!nativeRobotSource) return;
-    const draftId = crypto.randomUUID();
+    if (!nativeRobotSource) {
+      active.current = null;
+      setCheckpoint(undefined);
+      return;
+    }
+    const draftId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const saved = restored.current;
+    restored.current = undefined;
+    setCheckpoint(saved);
+    active.current = { source: nativeRobotSource, id: draftId };
     const { format } = nativeRobotSource;
-    void writeDraft(nativeRobotSource, draftId).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
+    void writeDraft(nativeRobotSource, draftId, saved).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
     return useNativeRobotStructureStore.subscribe((state, previous) => {
       if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath && state.jointEdits === previous.jointEdits)) return;
       try {
@@ -131,6 +150,7 @@ export const useNativeRobotDraft = ({
         urdf: recoveryDraft.urdf,
         meshFiles: Object.fromEntries(recoveryDraft.files.map(({ path, blob }) => [path, blob])),
         jointValues: recoveryDraft.jointValues ?? {},
+        checkpoint: recoveryDraft.urdfCheckpoint,
       });
       setRecoveryDraft(null);
       return;
@@ -144,6 +164,7 @@ export const useNativeRobotDraft = ({
         source.jointEdits = pose.jointEdits;
       }
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
+    restored.current = recoveryDraft.checkpoint;
     setNativeRobotSource(source);
     setHasWorldOnlyContent(true);
     setRecoveryDraft(null);
@@ -155,7 +176,30 @@ export const useNativeRobotDraft = ({
     void clearDraft(NATIVE_DRAFT_STORAGE.draftKey).catch(() => toast.error("Could not discard the saved draft."));
   }, []);
 
+  const saveNative = async () => {
+    const current = active.current;
+    const { structure, jointValues, jointEdits, selectedPath } = useNativeRobotStructureStore.getState();
+    if (!current || !structure) throw new Error("Wait for the robot to finish loading.");
+    const saved = { jointValues, jointEdits, selectedPath };
+    await writeDraft({ ...current.source, ...saved }, current.id, saved);
+    if (active.current === current) setCheckpoint(saved);
+  };
+
+  const revertNative = () => {
+    if (!nativeRobotSource || !checkpoint) return;
+    // Reload the original model so edits made since Save cannot survive in the viewer.
+    restored.current = checkpoint;
+    setNativeRobotSource({
+      ...nativeRobotSource,
+      ...checkpoint,
+      viewerRevision: (nativeRobotSource.viewerRevision ?? 0) + 1,
+    });
+  };
+
   return {
+    saveNative,
+    revertNative,
+    canRevertNative: Boolean(checkpoint),
     discardNativeRobotDraft,
     recoverNativeRobot,
     recoveryDraft: recoveryDraft
