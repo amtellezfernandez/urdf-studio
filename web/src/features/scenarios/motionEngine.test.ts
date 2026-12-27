@@ -176,9 +176,10 @@ describe("createMotionEngine", () => {
     const identity = `motion-edited-limits-${kind}`;
     const robot = kind === "URDF" ? useJointStore : useNativeRobotStructureStore;
     const originalFrames: RecordedKeyframe[] = [
-      { time_s: 0, joints: { [jointA]: -2, [jointB]: 10 } },
-      { time_s: 2, joints: { [jointA]: 2, [jointB]: 30 } },
+      { time_s: 0, joints: { [jointA]: -2 } },
+      { time_s: 2, joints: { [jointA]: 2 } },
     ];
+    robot.getState().setJointValues({ ...robot.getState().jointValues, [jointB]: 10 });
     const engine = createMotionEngine(robot, identity);
     engine.loadKeyframes(originalFrames);
     if (kind === "URDF") {
@@ -193,6 +194,9 @@ describe("createMotionEngine", () => {
         upperLimit: 0.25,
       });
     }
+    const untouchedJointTimestamp = kind === "URDF"
+      ? useJointStore.getState().jointUpdateTimes[jointB]
+      : undefined;
     engine.toggleAuto();
 
     let clock = 1000;
@@ -201,6 +205,10 @@ describe("createMotionEngine", () => {
     try {
     engine.seek(0);
     expect(robot.getState().jointValues[jointA]).toBe(-0.25);
+    expect(robot.getState().jointValues[jointB]).toBe(10);
+    if (kind === "URDF") {
+      expect(useJointStore.getState().jointUpdateTimes[jointB]).toBe(untouchedJointTimestamp);
+    }
     expect(engine.useMotion.getState().motion.frames).toEqual(originalFrames);
     engine.seek(2);
     expect(robot.getState().jointValues[jointA]).toBe(0.25);
@@ -267,6 +275,28 @@ describe("createMotionEngine", () => {
     expect(recovered.useMotion.getState().motion.frames).toEqual(frames);
     expect(recovered.useMotion.getState().canUndo).toBe(false);
     expect(recovered.useMotion.getState().canRedo).toBe(false);
+  });
+
+  it("reuses cached history serialization and byte size across session saves", () => {
+    const identity = "cached-history-encoding";
+    const historySnapshot = JSON.stringify({ frames: [], time: 0, autoKey: false });
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      const engine = createMotionEngine(useJointStore, identity);
+      engine.loadKeyframes(frames);
+      engine.toggleAuto();
+      engine.toggleAuto();
+
+      expect(encode.mock.calls.filter(([value]) => value === historySnapshot)).toHaveLength(1);
+      expect(stringify.mock.calls.filter(([value]) => value &&
+        typeof value === "object" && "frames" in value && Array.isArray(value.frames) &&
+        value.frames.length === 0 && value.time === 0 && value.autoKey === false)).toHaveLength(1);
+      expect(JSON.parse(sessionStorage.getItem(`studio-motion-v1:${identity}`) ?? "null").frames).toEqual(frames);
+    } finally {
+      encode.mockRestore();
+      stringify.mockRestore();
+    }
   });
 
   it("skips malformed history entries while recovering valid history and current motion", () => {

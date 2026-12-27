@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
-import { checkLimitedDrag } from "./workspace-actions.mjs";
+import { activeJointStoreModuleUrl, checkLimitedDrag } from "./workspace-actions.mjs";
 
 const joint = "FL_hip_joint";
 const calfJoints = ["FL_calf_joint", "FR_calf_joint", "RL_calf_joint", "RR_calf_joint"];
@@ -17,8 +17,9 @@ const path = "robots/go2_description/urdf/go2_description.urdf";
 const a1Path = "robots/a1_description/urdf/a1.urdf";
 
 async function snapshot(page, names = [joint], includeMeshes = true) {
-  return page.evaluate(async ({ jointNames, includeMeshes }) => {
-    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+  const storeModuleUrl = await activeJointStoreModuleUrl(page);
+  return page.evaluate(async ({ jointNames, includeMeshes, storeModuleUrl }) => {
+    const { useJointStore } = await import(storeModuleUrl);
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
     if (!fiber) return null;
     const { _roots } = await import(fiber.name);
@@ -61,12 +62,13 @@ async function snapshot(page, names = [joint], includeMeshes = true) {
       };
     }
     return null;
-  }, { jointNames: names, includeMeshes });
+  }, { jointNames: names, includeMeshes, storeModuleUrl });
 }
 
 async function startCalfMonitor(page, bounds) {
-  await page.evaluate(async jointBounds => {
-    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+  const storeModuleUrl = await activeJointStoreModuleUrl(page);
+  await page.evaluate(async ({ jointBounds, storeModuleUrl }) => {
+    const { useJointStore } = await import(storeModuleUrl);
     const robot = window.__go2Robot;
     const monitor = {
       samples: { store: 0, rendered: 0, slider: 0 },
@@ -104,7 +106,7 @@ async function startCalfMonitor(page, bounds) {
       delete window.__go2Robot;
       return monitor;
     } };
-  }, bounds);
+  }, { jointBounds: bounds, storeModuleUrl });
 }
 
 async function assertCalfValues(page, expected, slider, activeName) {

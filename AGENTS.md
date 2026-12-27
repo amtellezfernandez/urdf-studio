@@ -26,6 +26,11 @@ Run the browser checks against a running Studio. Set `STUDIO_URL` for a differen
 - Verify recovery through **Review → Recover** after a real reload. Compare exact store values and rendered link transforms. Allow for viewer smoothing. A shoulder-only edit must move the elbow in world space while preserving its angle relative to the arm.
 - For Blender checks, set `URDF_STUDIO_BLENDER_PATH` on the backend and `BLENDER_PATH` on the test process. The conversion test runs without Blender if the latter is unset.
 
+## Test coverage and performance
+
+- Add regressions beside the closest existing Vitest suite and run it with `node_modules/.bin/vitest run --config config/vite.config.ts <test-file>`. Cover partial and invalid recovered values, changed limits, stale draft IDs, and Revert to original and saved state. Browser checks should verify both stored values and rendered transforms after reload.
+- For performance work, use deterministic synthetic inputs at representative and stress sizes. Measure compilation, pose evaluation, SVG layout, and paint separately; use headless Chromium for browser work, warm up and repeat measurements, and compare against a baseline in the same environment. Keep benchmark paths portable and avoid brittle wall-clock assertions in correctness tests.
+
 ## Joint motion architecture
 
 - Use `i-love-urdf` for URDF parsing, validation, source transformations, conversions, and effort-limit parsing. Do not add a second XML parser in viewer or motion code.

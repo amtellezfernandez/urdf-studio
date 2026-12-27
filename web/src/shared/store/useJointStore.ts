@@ -7,6 +7,11 @@ import {
   resolveJointPose,
   type JointPoseDefinition,
 } from "@/shared/lib/urdfBrowser";
+import {
+  getJointPoseIndex,
+  jointPoseValuesEqual,
+  resolveJointPoseUpdate,
+} from "@/shared/lib/resolveJointPoseUpdate";
 
 type JointValues = Record<string, number>;
 
@@ -86,21 +91,6 @@ interface JointStore {
 
 const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
-let cachedPoseJoints: readonly JointPoseDefinition[] | undefined;
-let poseJointById = new Map<string, JointPoseDefinition>();
-let mimicSourceIds = new Set<string>();
-
-const getPoseJointIndex = (joints: readonly JointPoseDefinition[]) => {
-  if (cachedPoseJoints !== joints) {
-    cachedPoseJoints = joints;
-    poseJointById = new Map(joints.map((joint) => [joint.id, joint]));
-    mimicSourceIds = new Set(
-      joints.flatMap((joint) => joint.mimic?.joint ? [joint.mimic.joint] : [])
-    );
-  }
-  return { byId: poseJointById, mimicSourceIds };
-};
-
 const clampPoseValue = (joint: JointPoseDefinition, value: number, fallback: number): number => {
   if (joint.type === "fixed") return 0;
   if (joint.type === "continuous") return value;
@@ -132,7 +122,7 @@ const calculateJointValue = (
   const now = options.timestamp ?? nowMs();
   let poseJoint: JointPoseDefinition | undefined;
   if (state.poseJoints.length > 0) {
-    poseJoint = getPoseJointIndex(state.poseJoints).byId.get(name);
+    poseJoint = getJointPoseIndex(state.poseJoints).byId.get(name);
     if (!poseJoint || !Number.isFinite(target)) {
       return { value: Number.NaN, now, poseJoint, resolveMimics: false };
     }
@@ -148,7 +138,7 @@ const calculateJointValue = (
     : target;
   if (poseJoint) value = clampPoseValue(poseJoint, value, current);
 
-  const { mimicSourceIds: sourcesWithMimics } = getPoseJointIndex(state.poseJoints);
+  const { mimicSourceIds: sourcesWithMimics } = getJointPoseIndex(state.poseJoints);
   return {
     value,
     now,
@@ -204,8 +194,10 @@ export const useJointStore = create<JointStore>((set, get) => ({
       return Number.NaN;
     }
     const jointValues = calculation.resolveMimics
-      ? resolveJointPose(state.poseJoints, { [name]: calculation.value }, state.jointValues)
-      : { ...state.jointValues, [name]: calculation.value };
+      ? resolveJointPoseUpdate(state.poseJoints, { [name]: calculation.value }, state.jointValues)
+      : Object.is(state.jointValues[name], calculation.value)
+        ? state.jointValues
+        : { ...state.jointValues, [name]: calculation.value };
 
     set({
       jointValues,
@@ -221,12 +213,16 @@ export const useJointStore = create<JointStore>((set, get) => ({
       Object.keys(values).forEach((key) => {
         nextTimes[key] = now;
       });
-      return {
-        jointValues: state.poseJoints.length > 0
-          ? resolveJointPose(state.poseJoints, values, state.jointValues)
-          : { ...values },
+      const jointValues = state.poseJoints.length > 0
+        ? resolveJointPoseUpdate(state.poseJoints, values, state.jointValues)
+        : { ...values };
+      const nextState = {
         jointUpdateTimes: nextTimes,
       };
+      return jointValues === state.jointValues ||
+        (state.poseJoints.length === 0 && jointPoseValuesEqual(state.jointValues, jointValues))
+        ? nextState
+        : { ...nextState, jointValues };
     }),
   setPoseJoints: (joints) => set({ poseJoints: [...joints] }),
   setInitialJointValues: (values) => set({ initialJointValues: { ...values } }),

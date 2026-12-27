@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
+import { activeJointStoreModuleUrl } from "./workspace-actions.mjs";
 
 test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => {
   const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
@@ -26,6 +27,8 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   await expect(page.getByText("Joints (97)", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/Mesh refs OK/).first()).toBeVisible({ timeout: 30000 });
   expect(downloaded.size).toBe(94);
+  const dismissLoadIssues = page.getByRole("button", { name: "Dismiss load issues", exact: true });
+  if (await dismissLoadIssues.count()) await dismissLoadIssues.click();
   // Run against the development server to inspect the loaded scene.
   await expect.poll(() => page.evaluate(async () => {
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
@@ -127,21 +130,35 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
     console.log("Wrist angles", angles);
     await expect.poll(() => page.evaluate(() => window.wristAngle())).toBeCloseTo(angles.at(-1), 5);
   };
-  const wristPose = () => page.evaluate(async () => {
-    const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
-    if (!fiber) return null;
-    const { _roots } = await import(fiber.name);
-    let pose;
-    for (const root of _roots.values()) root.store.getState().scene.traverseVisible(node => {
-      if (!node.isURDFRobot) return;
-      const joint = node.joints.left_wrist_yaw_joint;
-      joint.updateWorldMatrix(true, false);
-      pose = { angle: joint.angle, matrix: joint.matrixWorld.toArray(), meshes: 0 };
-      node.traverseVisible(mesh => { if (mesh.isMesh) pose.meshes++; });
-    });
-    return pose;
-  });
+  const wristPose = async () => {
+    const storeModuleUrl = await activeJointStoreModuleUrl(page);
+    return page.evaluate(async storeModuleUrl => {
+      const { useJointStore } = await import(storeModuleUrl);
+      const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
+      if (!fiber) return null;
+      const { _roots } = await import(fiber.name);
+      let pose;
+      for (const root of _roots.values()) root.store.getState().scene.traverseVisible(node => {
+        if (!node.isURDFRobot) return;
+        const joint = node.joints.left_wrist_yaw_joint;
+        joint.updateWorldMatrix(true, false);
+        const { lower, upper } = joint.limit;
+        pose = {
+          angle: joint.angle, lower, upper,
+          store: useJointStore.getState().jointValues.left_wrist_yaw_joint,
+          matrix: joint.matrixWorld.toArray(), meshes: 0,
+        };
+        node.traverseVisible(mesh => { if (mesh.isMesh) pose.meshes++; });
+      });
+      return pose;
+    }, storeModuleUrl);
+  };
   const recover = async saved => {
+    expect(saved.store).toBeCloseTo(saved.angle, 5);
+    expect(saved.angle).toBeGreaterThanOrEqual(saved.lower);
+    expect(saved.angle).toBeLessThanOrEqual(saved.upper);
+    expect(saved.store).toBeGreaterThanOrEqual(saved.lower);
+    expect(saved.store).toBeLessThanOrEqual(saved.upper);
     await page.reload();
     await expect(page.getByText("Links (98)", { exact: true }).first()).toBeVisible({ timeout: 60000 });
     await expect(slider).toBeVisible({ timeout: 30000 });

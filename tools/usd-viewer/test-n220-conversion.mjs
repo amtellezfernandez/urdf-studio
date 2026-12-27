@@ -7,13 +7,15 @@ import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
+import { activeJointStoreModuleUrl } from "./workspace-actions.mjs";
 
 async function loadedPose(page) {
-  return page.evaluate(async () => {
-    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+  const storeModuleUrl = await activeJointStoreModuleUrl(page);
+  return page.evaluate(async storeModuleUrl => {
+    const { useJointStore } = await import(storeModuleUrl);
     const { joint_2, joint_3 } = useJointStore.getState().jointValues;
     return [joint_2, joint_3];
-  });
+  }, storeModuleUrl);
 }
 
 async function linkTransforms(page) {
@@ -219,10 +221,11 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
     return transforms && Object.keys(transforms).length;
   }, { timeout: 90000 }).toBe(7);
   const download = page.waitForEvent("download", { timeout: 90000 });
-  const positions = await page.evaluate(async () => {
-    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+  const storeModuleUrl = await activeJointStoreModuleUrl(page);
+  const positions = await page.evaluate(async storeModuleUrl => {
+    const { useJointStore } = await import(storeModuleUrl);
     return useJointStore.getState().jointValues;
-  });
+  }, storeModuleUrl);
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("menuitem", { name: "Export GLB", exact: true }).click();
   const file = await download;

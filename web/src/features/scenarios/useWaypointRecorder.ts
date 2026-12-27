@@ -79,6 +79,17 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
   }));
   const { getState, setState } = useMotion;
   const past: Snapshot[] = saved.past ?? [], future: Snapshot[] = saved.future ?? [];
+  const historyEncoding = new WeakMap<Snapshot, { serialized: string; byteLength: number }>();
+  const historyEncoder = new TextEncoder();
+  const encodeHistorySnapshot = (entry: Snapshot) => {
+    let encoded = historyEncoding.get(entry);
+    if (!encoded) {
+      const serialized = JSON.stringify(entry);
+      encoded = { serialized, byteLength: historyEncoder.encode(serialized).byteLength };
+      historyEncoding.set(entry, encoded);
+    }
+    return encoded;
+  };
   let timer: ReturnType<typeof setInterval> | undefined;
   let storageWarningShown = false;
   const snapshot = (): Snapshot => ({
@@ -100,9 +111,12 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
         past: past.slice(-MAX_HISTORY_ENTRIES),
         future: future.slice(-MAX_HISTORY_ENTRIES),
       };
-      const byteLength = (value: string) => new TextEncoder().encode(value).byteLength;
-      const pastBytes = data.past.map(entry => byteLength(JSON.stringify(entry)));
-      const futureBytes = data.future.map(entry => byteLength(JSON.stringify(entry)));
+      const pastEncoded = data.past.map(encodeHistorySnapshot);
+      const futureEncoded = data.future.map(encodeHistorySnapshot);
+      const pastSerialized = pastEncoded.map(entry => entry.serialized);
+      const futureSerialized = futureEncoded.map(entry => entry.serialized);
+      const pastBytes = pastEncoded.map(entry => entry.byteLength);
+      const futureBytes = futureEncoded.map(entry => entry.byteLength);
       let historyBytes = [...pastBytes, ...futureBytes].reduce((sum, size) => sum + size, 0);
       let pastOffset = 0;
       let futureOffset = 0;
@@ -116,18 +130,19 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
           historyBytes -= futureBytes[futureOffset++];
         }
       }
-      const serialize = (record: SessionSnapshot) => JSON.stringify(record);
-      const serialized = serialize({
-        ...data,
-        past: data.past.slice(pastOffset),
-        future: data.future.slice(futureOffset),
-      });
+      const currentSerialized = JSON.stringify(current);
+      const serializeWithHistory = (pastEntries: string[], futureEntries: string[]) =>
+        `${currentSerialized.slice(0, -1)},"past":[${pastEntries.join(",")}],"future":[${futureEntries.join(",")}]}`;
+      const serialized = serializeWithHistory(
+        pastSerialized.slice(pastOffset),
+        futureSerialized.slice(futureOffset),
+      );
       try {
         storage.setItem(key, serialized);
       } catch {
         // Keep the live motion recoverable when history, rather than the clip,
         // is what exceeds the browser's remaining session quota.
-        storage.setItem(key, serialize({ ...current, past: [], future: [] }));
+        storage.setItem(key, serializeWithHistory([], []));
       }
       storageWarningShown = false;
     } catch {
@@ -150,6 +165,13 @@ export function createMotionEngine(robot: RobotStore, identity: string) {
     if (!motion.frames.length) return;
     const state = robot.getState();
     const pose = motion.evaluate(time);
+    const hasPoseDefinitions = "poseJoints" in state
+      ? state.poseJoints.length > 0
+      : "structure" in state && (state.structure?.joints.length ?? 0) > 0;
+    if (hasPoseDefinitions) {
+      state.setJointValues(pose);
+      return;
+    }
     const values = { ...state.jointValues };
     for (const id of Object.keys(pose)) {
       if (Object.prototype.hasOwnProperty.call(values, id)) values[id] = pose[id];

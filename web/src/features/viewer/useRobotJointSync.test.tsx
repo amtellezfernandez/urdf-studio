@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { URDFRobot } from "urdf-loader";
+import URDFLoader, { type URDFMimicJoint, type URDFRobot } from "urdf-loader";
 
 import { useRobotJointSync } from "@/features/viewer/useRobotJointSync";
 import type { AnimationController } from "@/features/viewer/useAnimationController";
@@ -260,6 +260,96 @@ describe("useRobotJointSync", () => {
     await act(async () => resetModelPose?.());
     expect(robot.setJointValues).toHaveBeenLastCalledWith({ shoulder: 2 });
     expect(setStoreJointValues).toHaveBeenLastCalledWith({ shoulder: 2 });
+
+    await act(async () => root.unmount());
+  });
+
+  it("syncs a parsed URDF mimic gripper through recovered pose, driver movement, and Reset", async () => {
+    const urdf = `<?xml version="1.0"?>
+<robot name="mimic_gripper">
+  <link name="base" />
+  <link name="driver_finger" />
+  <link name="follower_finger" />
+  <joint name="gripper_driver" type="revolute">
+    <parent link="base" /><child link="driver_finger" />
+    <axis xyz="0 0 1" /><limit lower="-1" upper="1" effort="1" velocity="1" />
+  </joint>
+  <joint name="gripper_follower" type="revolute">
+    <parent link="base" /><child link="follower_finger" />
+    <axis xyz="0 0 1" /><limit lower="-1" upper="1" effort="1" velocity="1" />
+    <mimic joint="gripper_driver" multiplier="-1.5" offset="0.1" />
+  </joint>
+</robot>`;
+    const robot = new URDFLoader().parse(urdf) as URDFRobot;
+    const driver = robot.joints.gripper_driver;
+    const follower = robot.joints.gripper_follower as URDFMimicJoint;
+    expect(follower.mimicJoint).toBe("gripper_driver");
+    expect(follower.multiplier).toBe(-1.5);
+    expect(follower.offset).toBe(0.1);
+
+    const animationController = createAnimationControllerMock();
+    const onRobotJointsLoaded = vi.fn(() => ({ gripper_driver: 0.4 }));
+    let resetPose: (() => void) | undefined;
+    const pendingFrames: Array<(time: number) => void> = [];
+    vi.stubGlobal("requestAnimationFrame", vi.fn((callback: FrameRequestCallback) => {
+      pendingFrames.push(callback);
+      return pendingFrames.length;
+    }));
+    const Harness = () => {
+      const jointValues = useJointStore((state) => state.jointValues);
+      const sync = useRobotJointSync({
+        robot,
+        jointValues,
+        storeJointValues: jointValues,
+        setStoreJointValues: useJointStore.getState().setJointValues,
+        setAvailableJointsStore: useJointStore.getState().setAvailableJoints,
+        onRobotJointsLoaded,
+        isDraggingJoint: false,
+        isIkHandleDragging: false,
+        isIkTrajectoryApplying: false,
+        isPlaying: false,
+        animationController,
+      });
+      resetPose = sync.resetPose;
+      return null;
+    };
+
+    const root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+    });
+
+    const recovered = useJointStore.getState().jointValues;
+    expect(recovered.gripper_driver).toBeCloseTo(0.4);
+    expect(recovered.gripper_follower).toBeCloseTo(-0.5);
+    expect(driver.angle).toBeCloseTo(0.4);
+    expect(follower.angle).toBeCloseTo(-0.5);
+
+    await act(async () => {
+      useJointStore.getState().setJointValue("gripper_driver", 0.6, { enforceVelocity: false });
+      root.render(createElement(Harness));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      const frameStart = performance.now();
+      for (let frame = 0; frame < 12; frame += 1) {
+        pendingFrames.shift()?.(frameStart + (frame + 1) * 100);
+      }
+      await Promise.resolve();
+    });
+    const moved = useJointStore.getState().jointValues;
+    expect(moved.gripper_driver).toBeCloseTo(0.6);
+    expect(moved.gripper_follower).toBeCloseTo(-0.8);
+    expect(driver.angle).toBeCloseTo(0.6);
+    expect(follower.angle).toBeCloseTo(-0.8);
+
+    await act(async () => resetPose?.());
+    const reset = useJointStore.getState().jointValues;
+    expect(reset.gripper_driver).toBeCloseTo(0);
+    expect(reset.gripper_follower).toBeCloseTo(0.1);
+    expect(driver.angle).toBeCloseTo(0);
+    expect(follower.angle).toBeCloseTo(0.1);
 
     await act(async () => root.unmount());
   });

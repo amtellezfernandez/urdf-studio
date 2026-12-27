@@ -1,4 +1,4 @@
-import { checkDragHistory, workspaceAction } from "./workspace-actions.mjs";
+import { activeJointStoreModuleUrl, checkDragHistory, workspaceAction } from "./workspace-actions.mjs";
 import assert from "node:assert/strict";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,8 +35,9 @@ async function editUrdf(page) {
 }
 
 async function pose(page) {
-  return page.evaluate(async () => {
-    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+  const storeModuleUrl = await activeJointStoreModuleUrl(page);
+  return page.evaluate(async storeModuleUrl => {
+    const { useJointStore } = await import(storeModuleUrl);
     const { shoulder, elbow } = useJointStore.getState().jointValues;
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
     if (!fiber) return null;
@@ -59,7 +60,7 @@ async function pose(page) {
       };
     }
     return null;
-  });
+  }, storeModuleUrl);
 }
 
 async function moveJoint(page, name, value) {

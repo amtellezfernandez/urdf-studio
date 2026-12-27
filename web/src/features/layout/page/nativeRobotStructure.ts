@@ -1,5 +1,6 @@
 import type { JointDragHistory } from "@/features/viewer/useJointDragUndo";
 import { clampJointValue, resolveJointPose, type JointPoseDefinition } from "@/shared/lib/urdfBrowser";
+import { resolveJointPoseUpdate } from "@/shared/lib/resolveJointPoseUpdate";
 import { create } from "zustand";
 
 export type NativeRobotStructureItem = {
@@ -106,11 +107,14 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
   setJointValue: (path, value) => set((state) => {
     const joint = state.structure?.joints.find(item => item.path === path);
     if (!joint || joint.jointType === "fixed" || !Number.isFinite(value)) return state;
-    return { jointValues: { ...state.jointValues, [path]: clampJointValue(value, joint.lowerLimit ?? -Infinity, joint.upperLimit ?? Infinity) } };
+    const nextValue = clampJointValue(value, joint.lowerLimit ?? -Infinity, joint.upperLimit ?? Infinity);
+    if (Object.is(state.jointValues[path], nextValue)) return state;
+    return { jointValues: { ...state.jointValues, [path]: nextValue } };
   }),
-  setJointValues: (values) => set((state) => ({
-    jointValues: resolveJointPose(poseJoints(state.structure), values, state.jointValues),
-  })),
+  setJointValues: (values) => set((state) => {
+    const jointValues = resolveJointPoseUpdate(poseJoints(state.structure), values, state.jointValues);
+    return jointValues === state.jointValues ? state : { jointValues };
+  }),
   resetJointValues: () =>
     set((state) => ({ jointValues: { ...state.initialJointValues } })),
 }));

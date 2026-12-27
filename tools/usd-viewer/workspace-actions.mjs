@@ -1,5 +1,18 @@
 import { expect } from "playwright/test";
 
+export async function activeJointStoreModuleUrl(page) {
+  const resolve = () => page.evaluate(() => {
+    const modulePath = "/src/shared/store/useJointStore.ts";
+    const entry = performance.getEntriesByType("resource").findLast(resource => {
+      try { return new URL(resource.name).pathname === modulePath; }
+      catch { return false; }
+    });
+    return entry?.name ?? null;
+  });
+  await expect.poll(resolve, { timeout: 60000 }).not.toBeNull();
+  return resolve();
+}
+
 export async function workspaceAction(page, action) {
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("menuitem", { name: action, exact: true }).click();
