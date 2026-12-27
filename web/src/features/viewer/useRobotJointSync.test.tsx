@@ -57,6 +57,7 @@ const createRobot = (
 const resetJointStore = () => {
   useJointStore.setState({
     jointValues: {},
+    poseJoints: [],
     initialJointValues: {},
     dataZeroJointValues: {},
     importedDataZeroJointValues: {},
@@ -125,11 +126,16 @@ describe("useRobotJointSync", () => {
       ["shoulder", "elbow"],
       initialJointAngles
     );
+    expect(useJointStore.getState().poseJoints.map(({ id, type }) => ({ id, type }))).toEqual([
+      { id: "shoulder", type: "revolute" },
+      { id: "elbow", type: "revolute" },
+    ]);
     expect(animationController.clearManualJointChange).toHaveBeenCalledOnce();
 
     await act(async () => {
       root.unmount();
     });
+    expect(useJointStore.getState().poseJoints).toEqual([]);
   });
 
   it.each([
@@ -161,13 +167,14 @@ describe("useRobotJointSync", () => {
     const setStoreJointValues = vi.fn();
     const setAvailableJointsStore = vi.fn();
     let callbackInitialPose: Record<string, number> | undefined;
+    let resetModelPose: (() => void) | undefined;
     const onRobotJointsLoaded = vi.fn((_names: string[], initial: Record<string, number>) => {
       callbackInitialPose = { ...initial };
       return restoredPose;
     });
     const animationController = createAnimationControllerMock();
     const Harness = () => {
-      useRobotJointSync({
+      const sync = useRobotJointSync({
         robot,
         jointValues: { [calf]: 0, [slide]: 0 },
         storeJointValues: { [calf]: 0, [slide]: 0 },
@@ -181,6 +188,7 @@ describe("useRobotJointSync", () => {
         animationController,
         jointLimits,
       });
+      resetModelPose = sync.resetPose;
       return null;
     };
 
@@ -195,10 +203,64 @@ describe("useRobotJointSync", () => {
     expect(callbackInitialPose).toEqual(startupPose);
     expect(robot.setJointValues).toHaveBeenCalledWith(expectedPose);
     expect(setStoreJointValues).toHaveBeenCalledWith(expectedPose);
-    expect(useJointStore.getState().initialJointValues).toEqual(expectedPose);
+    expect(useJointStore.getState().initialJointValues).toEqual(startupPose);
+    expect(resetModelPose).toBeTypeOf("function");
+    await act(async () => resetModelPose?.());
+    expect(robot.setJointValues).toHaveBeenLastCalledWith(startupPose);
+    expect(setStoreJointValues).toHaveBeenLastCalledWith(startupPose);
 
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it("keeps current edits and the raw model Reset pose when the same robot is resynchronized", async () => {
+    const robot = createRobot({ shoulder: 2 });
+    const setStoreJointValues = vi.fn();
+    const animationController = createAnimationControllerMock();
+    let resetModelPose: (() => void) | undefined;
+    let callbackPose: Record<string, number> | undefined;
+    const Harness = ({ revision }: { revision: number }) => {
+      const sync = useRobotJointSync({
+        robot,
+        jointValues: { shoulder: 2 },
+        storeJointValues: { shoulder: 2 },
+        setStoreJointValues,
+        setAvailableJointsStore: vi.fn(),
+        onRobotJointsLoaded: (_names, angles) => {
+          callbackPose = { ...angles };
+          return undefined;
+        },
+        isDraggingJoint: false,
+        isIkHandleDragging: false,
+        isIkTrajectoryApplying: false,
+        isPlaying: false,
+        animationController,
+        jointLimits: { shoulder: { type: "revolute", lower: -1 - revision, upper: 1 + revision } },
+      });
+      resetModelPose = sync.resetPose;
+      return null;
+    };
+
+    const root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root.render(createElement(Harness, { revision: 0 }));
+      await Promise.resolve();
+    });
+    robot.joints.shoulder.angle = 0.9;
+    useJointStore.setState({ jointValues: { shoulder: 1.5 } });
+    await act(async () => {
+      root.render(createElement(Harness, { revision: 1 }));
+      await Promise.resolve();
+    });
+
+    expect(callbackPose).toEqual({ shoulder: 1.5 });
+    expect(setStoreJointValues).toHaveBeenLastCalledWith({ shoulder: 1.5 });
+    expect(useJointStore.getState().initialJointValues).toEqual({ shoulder: 2 });
+    await act(async () => resetModelPose?.());
+    expect(robot.setJointValues).toHaveBeenLastCalledWith({ shoulder: 2 });
+    expect(setStoreJointValues).toHaveBeenLastCalledWith({ shoulder: 2 });
+
+    await act(async () => root.unmount());
   });
 });

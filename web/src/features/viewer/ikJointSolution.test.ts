@@ -22,6 +22,16 @@ const JOINT_LIMITS = {
     lower: null,
     upper: null,
   },
+  lower_only: {
+    type: "prismatic",
+    lower: 0.25,
+    upper: null,
+  },
+  upper_only: {
+    type: "prismatic",
+    lower: null,
+    upper: -0.25,
+  },
 } satisfies JointLimits;
 
 describe("ikJointSolution", () => {
@@ -60,6 +70,25 @@ describe("ikJointSolution", () => {
     ).toEqual({
       solution,
       clampedJoints: [],
+    });
+  });
+
+  it("clamps one-sided limits and preserves non-finite solutions", () => {
+    const solution = {
+      lower_only: -1,
+      upper_only: 1,
+      shoulder: Number.NaN,
+      unknown: 3,
+    };
+
+    expect(clampIkSolutionToJointLimits({ solution, jointLimits: JOINT_LIMITS })).toEqual({
+      solution: {
+        lower_only: 0.25,
+        upper_only: -0.25,
+        shoulder: Number.NaN,
+        unknown: 3,
+      },
+      clampedJoints: ["lower_only", "upper_only"],
     });
   });
 

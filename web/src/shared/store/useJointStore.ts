@@ -2,6 +2,11 @@ import { limitJointDelta } from "../../../public/jointMotion.js";
 import type { JointDragHistory } from "@/features/viewer/useJointDragUndo";
 import { create } from "zustand";
 import { clampNumberToMin, isFinitePositiveNumber } from "@/shared/lib/numeric";
+import {
+  clampJointValue,
+  resolveJointPose,
+  type JointPoseDefinition,
+} from "@/shared/lib/urdfBrowser";
 
 type JointValues = Record<string, number>;
 
@@ -42,6 +47,7 @@ interface JointStore {
   setDragHistory: (dragHistory: JointDragHistory) => void;
   sliderDragging: boolean;
   jointValues: JointValues;
+  poseJoints: readonly JointPoseDefinition[];
   initialJointValues: JointValues;
   dataZeroJointValues: JointValues;
   importedDataZeroJointValues: JointValues;
@@ -62,6 +68,7 @@ interface JointStore {
   previewJointValue: (name: string, target: number, timestamp?: number) => number;
   setJointValue: (name: string, value: number, options?: SetJointValueOptions) => number;
   setJointValues: (values: JointValues) => void;
+  setPoseJoints: (joints: readonly JointPoseDefinition[]) => void;
   setInitialJointValues: (values: JointValues) => void;
   setDataZeroJointValues: (values: JointValues) => void;
   setImportedDataZeroJointValues: (values: JointValues) => void;
@@ -79,6 +86,27 @@ interface JointStore {
 
 const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
+let cachedPoseJoints: readonly JointPoseDefinition[] | undefined;
+let poseJointById = new Map<string, JointPoseDefinition>();
+let mimicSourceIds = new Set<string>();
+
+const getPoseJointIndex = (joints: readonly JointPoseDefinition[]) => {
+  if (cachedPoseJoints !== joints) {
+    cachedPoseJoints = joints;
+    poseJointById = new Map(joints.map((joint) => [joint.id, joint]));
+    mimicSourceIds = new Set(
+      joints.flatMap((joint) => joint.mimic?.joint ? [joint.mimic.joint] : [])
+    );
+  }
+  return { byId: poseJointById, mimicSourceIds };
+};
+
+const clampPoseValue = (joint: JointPoseDefinition, value: number, fallback: number): number => {
+  if (joint.type === "fixed") return 0;
+  if (joint.type === "continuous") return value;
+  return clampJointValue(value, joint.lower, joint.upper, fallback);
+};
+
 const MIN_VELOCITY = 1e-4;
 const normalizeStoredVelocityLimit = (velocity: number): number | null =>
   isFinitePositiveNumber(velocity) ? clampNumberToMin(velocity, MIN_VELOCITY) : null;
@@ -95,10 +123,45 @@ const resolveEffectiveMaxVelocity = (state: JointStore, jointName: string): numb
   return candidate;
 };
 
+const calculateJointValue = (
+  state: JointStore,
+  name: string,
+  target: number,
+  options: SetJointValueOptions = {},
+) => {
+  const now = options.timestamp ?? nowMs();
+  let poseJoint: JointPoseDefinition | undefined;
+  if (state.poseJoints.length > 0) {
+    poseJoint = getPoseJointIndex(state.poseJoints).byId.get(name);
+    if (!poseJoint || !Number.isFinite(target)) {
+      return { value: Number.NaN, now, poseJoint, resolveMimics: false };
+    }
+    target = clampPoseValue(poseJoint, target, state.jointValues[name] ?? poseJoint.initial ?? 0);
+  }
+
+  const current = state.jointValues[name] ?? target;
+  const last = state.jointUpdateTimes[name] ?? now;
+  const enforce = options.enforceVelocity ?? true;
+  const maxVelocity = enforce ? resolveEffectiveMaxVelocity(state, name) : null;
+  let value = enforce && maxVelocity !== null
+    ? limitJointDelta(target, current, maxVelocity, last, now)
+    : target;
+  if (poseJoint) value = clampPoseValue(poseJoint, value, current);
+
+  const { mimicSourceIds: sourcesWithMimics } = getPoseJointIndex(state.poseJoints);
+  return {
+    value,
+    now,
+    poseJoint,
+    resolveMimics: Boolean(poseJoint && (poseJoint.mimic || sourcesWithMimics.has(name))),
+  };
+};
+
 export const useJointStore = create<JointStore>((set, get) => ({
   setDragHistory: (dragHistory) => set({ dragHistory }),
   sliderDragging: false,
   jointValues: {},
+  poseJoints: [],
   initialJointValues: {},
   dataZeroJointValues: {},
   importedDataZeroJointValues: {},
@@ -132,30 +195,24 @@ export const useJointStore = create<JointStore>((set, get) => ({
   applyGlobalVelocityToAll: () => set(() => ({ jointVelocityLimits: {} })),
   previewJointValue: (name, target, timestamp) => {
     const state = get();
-    const now = timestamp ?? nowMs();
-    const current = state.jointValues[name] ?? target;
-    const last = state.jointUpdateTimes[name] ?? now;
-    const maxVelocity = resolveEffectiveMaxVelocity(state, name);
-    return limitJointDelta(target, current, maxVelocity, last, now);
+    return calculateJointValue(state, name, target, { timestamp }).value;
   },
   setJointValue: (name, value, options) => {
     const state = get();
-    const now = options?.timestamp ?? nowMs();
-    const last = state.jointUpdateTimes[name] ?? now;
-    const current = state.jointValues[name] ?? value;
-    const enforce = options?.enforceVelocity ?? true;
-    const maxVelocity = enforce ? resolveEffectiveMaxVelocity(state, name) : null;
-    const next =
-      enforce && maxVelocity !== null
-        ? limitJointDelta(value, current, maxVelocity, last, now)
-        : value;
+    const calculation = calculateJointValue(state, name, value, options);
+    if (state.poseJoints.length > 0 && !Number.isFinite(calculation.value)) {
+      return Number.NaN;
+    }
+    const jointValues = calculation.resolveMimics
+      ? resolveJointPose(state.poseJoints, { [name]: calculation.value }, state.jointValues)
+      : { ...state.jointValues, [name]: calculation.value };
 
     set({
-      jointValues: { ...state.jointValues, [name]: next },
-      jointUpdateTimes: { ...state.jointUpdateTimes, [name]: now },
+      jointValues,
+      jointUpdateTimes: { ...state.jointUpdateTimes, [name]: calculation.now },
     });
 
-    return next;
+    return jointValues[name];
   },
   setJointValues: (values) =>
     set((state) => {
@@ -165,10 +222,13 @@ export const useJointStore = create<JointStore>((set, get) => ({
         nextTimes[key] = now;
       });
       return {
-        jointValues: { ...values },
+        jointValues: state.poseJoints.length > 0
+          ? resolveJointPose(state.poseJoints, values, state.jointValues)
+          : { ...values },
         jointUpdateTimes: nextTimes,
       };
     }),
+  setPoseJoints: (joints) => set({ poseJoints: [...joints] }),
   setInitialJointValues: (values) => set({ initialJointValues: { ...values } }),
   setDataZeroJointValues: (values) => set({ dataZeroJointValues: { ...values } }),
   setImportedDataZeroJointValues: (values) =>

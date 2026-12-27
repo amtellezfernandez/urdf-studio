@@ -218,11 +218,15 @@ export const NativeRobotSidebar = ({
                     if (length > 0) editJoint(selectedJoint.path, { axis: [axis[0] / length, axis[1] / length, axis[2] / length] });
                   }}
                   onLimitsChange={(lower, upper) => {
-                    if (lower == null || upper == null || lower >= upper) {
-                      toast.error("Enter a minimum below the maximum.");
+                    if (lower == null || upper == null || !Number.isFinite(lower) ||
+                        !Number.isFinite(upper) || lower >= upper) {
+                      toast.error("Enter a finite minimum below the maximum.");
                       return;
                     }
-                    editJoint(selectedJoint.path, { lowerLimit: lower, upperLimit: upper });
+                    editJoint(selectedJoint.path, {
+                      lowerLimit: lower,
+                      upperLimit: upper,
+                    });
                   }}
                 />
                 {pivot && (

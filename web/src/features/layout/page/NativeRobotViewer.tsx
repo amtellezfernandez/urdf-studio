@@ -47,10 +47,12 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const viewerValues = useRef<Record<string, number> | null>(null);
   const { record, apply, restoreSavedHistory } = useJointDragUndo(source, useNativeRobotStructureStore, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
+    if (!state.structure) return false;
     const joint = state.structure?.joints.find(item => item.path === path);
-    if (!joint || state.jointValues[path] !== expected ||
-        target < (joint.lowerLimit ?? -Infinity) || target > (joint.upperLimit ?? Infinity)) return false;
+    if (!joint || state.jointValues[path] !== expected || !Number.isFinite(target) ||
+        target < (joint.lowerLimit ?? -Infinity) || target > (joint.upperLimit ?? Infinity)) return "stale";
     state.setJointValue(path, target);
+    if (useNativeRobotStructureStore.getState().jointValues[path] !== target) return "stale";
     state.selectPath(path);
     return true;
   }, source.dragHistory, useNativeRobotStructureStore.getState().setDragHistory);

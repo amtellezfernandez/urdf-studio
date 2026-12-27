@@ -1,4 +1,4 @@
-import { getJointLimits, type JointLimits } from "@/shared/lib/urdfBrowser";
+import { clampJointValue, getJointLimits, type JointLimits } from "@/shared/lib/urdfBrowser";
 
 export type ClampedIkSolution = {
   solution: Record<string, number>;
@@ -31,10 +31,11 @@ export const clampIkSolutionToJointLimits = ({
   const clamped: Record<string, number> = { ...solution };
   const clampedJoints: string[] = [];
   Object.entries(solution).forEach(([jointName, value]) => {
-    const limits = resolveFiniteJointLimits(jointLimits, jointName, value);
-    if (!limits) return;
-    if (value < limits.lower || value > limits.upper) {
-      clamped[jointName] = Math.min(limits.upper, Math.max(limits.lower, value));
+    if (!jointLimits[jointName] || !Number.isFinite(value)) return;
+    const limits = getJointLimits(jointLimits, jointName);
+    const boundedValue = clampJointValue(value, limits.lower, limits.upper, value);
+    if (boundedValue !== value) {
+      clamped[jointName] = boundedValue;
       clampedJoints.push(jointName);
     }
   });

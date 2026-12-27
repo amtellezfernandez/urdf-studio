@@ -74,6 +74,8 @@ export const useRobotJointSync = ({
   initialPosePolicy = "robot",
 }: UseRobotJointSyncParams) => {
   const initialPoseRef = useRef<Record<string, number>>({});
+  const rawModelPoseRef = useRef<Record<string, number>>({});
+  const initialPoseRobotRef = useRef<URDFRobot | null>(null);
   const targetJointValuesRef = useRef<Record<string, number>>({});
   const animatedJointValuesRef = useRef<Record<string, number>>({});
   const latestJointValuesPropRef = useRef<Record<string, number>>(jointValues);
@@ -86,6 +88,10 @@ export const useRobotJointSync = ({
 
   useEffect(() => {
     if (!robot) {
+      initialPoseRef.current = {};
+      rawModelPoseRef.current = {};
+      initialPoseRobotRef.current = null;
+      useJointStore.getState().setPoseJoints([]);
       useJointStore.getState().setInitialJointValues({});
       useJointStore.getState().setDataZeroJointValues({});
       return;
@@ -142,12 +148,29 @@ export const useRobotJointSync = ({
         ...(mimic && { mimic }),
       };
     });
-    const initialJointAngles = resolveJointPose(poseJoints, {}, {});
-    const restored = onRobotJointsLoaded?.(controllableJointNames, initialJointAngles);
-    const resolvedInitialJointAngles = restored
-      ? resolveJointPose(poseJoints, restored, initialJointAngles)
+    useJointStore.getState().setPoseJoints(poseJoints);
+    const sameRobot = initialPoseRobotRef.current === robot;
+    if (!sameRobot) {
+      rawModelPoseRef.current = resolveJointPose(
+        poseJoints.map((joint) => ({ ...joint, lower: undefined, upper: undefined })),
+        {},
+        {},
+      );
+    }
+    const initialJointAngles = resolveJointPose(
+      poseJoints,
+      rawModelPoseRef.current,
+      rawModelPoseRef.current,
+    );
+    initialPoseRef.current = { ...initialJointAngles };
+    initialPoseRobotRef.current = robot;
+    const callbackPose = sameRobot
+      ? resolveJointPose(poseJoints, useJointStore.getState().jointValues, initialJointAngles)
       : initialJointAngles;
-    initialPoseRef.current = { ...resolvedInitialJointAngles };
+    const restored = onRobotJointsLoaded?.(controllableJointNames, callbackPose);
+    const resolvedInitialJointAngles = restored
+      ? resolveJointPose(poseJoints, restored, callbackPose)
+      : callbackPose;
     targetJointValuesRef.current = { ...resolvedInitialJointAngles };
     animatedJointValuesRef.current = { ...resolvedInitialJointAngles };
     lastJointValuesPropRef.current = { ...latestJointValuesPropRef.current };
@@ -162,8 +185,8 @@ export const useRobotJointSync = ({
     robot.updateMatrixWorld?.(true);
     animationController.clearManualJointChange();
     setAvailableJointsStore(controllableJointNames);
-    useJointStore.getState().setInitialJointValues(resolvedInitialJointAngles);
-    useJointStore.getState().setDataZeroJointValues(resolvedInitialJointAngles);
+    useJointStore.getState().setInitialJointValues(initialJointAngles);
+    useJointStore.getState().setDataZeroJointValues(initialJointAngles);
     useJointStore.getState().setDataZeroJointSource("auto");
     useJointStore.getState().setJointTopology(
       buildJointTopologySnapshot(robot, controllableJointNames),
@@ -178,6 +201,10 @@ export const useRobotJointSync = ({
     jointLimits,
     initialPosePolicy,
   ]);
+
+  useEffect(() => () => {
+    useJointStore.getState().setPoseJoints([]);
+  }, [robot]);
 
   useEffect(() => {
     const hasPropJointValuesChanged = hasJointMapChanged(

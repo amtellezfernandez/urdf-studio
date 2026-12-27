@@ -79,15 +79,15 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
     const updated = { ...joint, ...edit };
     const { lowerLimit, upperLimit, axis } = updated;
     if (!axis || axis.length !== 3 || !axis.every(Number.isFinite) || Math.hypot(...axis) < 1e-6) return state;
-    if (lowerLimit !== undefined || upperLimit !== undefined) {
-      if (lowerLimit === undefined || upperLimit === undefined || !Number.isFinite(lowerLimit) ||
-          !Number.isFinite(upperLimit) || lowerLimit >= upperLimit) return state;
-    }
+    const editsLimits = "lowerLimit" in edit || "upperLimit" in edit;
+    if (editsLimits && (edit.lowerLimit === undefined || edit.upperLimit === undefined ||
+        !Number.isFinite(edit.lowerLimit) || !Number.isFinite(edit.upperLimit) ||
+        edit.lowerLimit >= edit.upperLimit)) return state;
     return {
       structure: { ...state.structure, joints: state.structure.joints.map(item => item === joint ? updated : item) },
       jointEdits: { ...state.jointEdits, [path]: { ...state.jointEdits[path], ...edit } },
       jointValues: { ...state.jointValues, [path]: clampJointValue(state.jointValues[path] ?? 0, lowerLimit ?? -Infinity, upperLimit ?? Infinity) },
-      initialJointValues: { ...state.initialJointValues, [path]: clampJointValue(state.initialJointValues[path] ?? 0, lowerLimit ?? -Infinity, upperLimit ?? Infinity) },
+      initialJointValues: { ...state.initialJointValues, [path]: clampJointValue(joint.initialValue ?? 0, lowerLimit ?? -Infinity, upperLimit ?? Infinity) },
     };
   }),
   setDragHistory: (dragHistory) => set({ dragHistory }),

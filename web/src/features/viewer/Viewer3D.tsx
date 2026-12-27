@@ -26,7 +26,7 @@ import { useCameraStore } from "@/shared/store/useCameraStore";
 import { useRobotPoseStore } from "@/shared/store/useRobotPoseStore";
 import { useObjectStore, type CreatedObject } from "@/features/objects";
 import type { Node, Edge } from "reactflow";
-import { getJointLimits, type JointAxisMap, type JointLimits } from "@/shared/lib/urdfBrowser";
+import { clampJointValue, getJointLimits, type JointAxisMap, type JointLimits } from "@/shared/lib/urdfBrowser";
 import type { UrdfAnalysis } from "@/shared/lib/urdfCore";
 import { AxisGizmo3D } from "@/features/viewer/AxisGizmo3D";
 import { AssemblyPlacementHelpers } from "@/features/viewer/AssemblyPlacementHelpers";
@@ -1638,15 +1638,18 @@ export const Viewer3D = ({
   );
   const selectedObjectId = useObjectStore((state) => state.selectedObjectId);
   const savedDragHistory = useMemo(() => robot ? useJointStore.getState().dragHistory : undefined, [robot]);
-  const { record: recordJointDrag, restoreSavedHistory } = useJointDragUndo(robot, useJointStore, (name, before, after) => {
+  const { record: recordJointDrag, restoreSavedHistory } = useJointDragUndo(robot, useJointStore, (name, target, expected) => {
     const joint = robot?.joints[name];
-    if (!robot || !joint || readOnlyMode || isPlaying || isDraggingJoint || selectedObjectId ||
-        useJointStore.getState().jointValues[name] !== after) return false;
+    if (!robot || readOnlyMode || isPlaying || isDraggingJoint || selectedObjectId) return false;
+    const currentValue = useJointStore.getState().jointValues[name];
+    if (!joint || currentValue !== expected) return "stale";
+    const limits = getJointLimits(jointLimits, name);
+    if (clampJointValue(target, limits.lower, limits.upper) !== target) return "stale";
     animationController.markManualJointChange();
-    joint.setJointValue(before);
+    joint.setJointValue(target);
     robot.updateMatrixWorld(true);
-    if (onJointChange) onJointChange(name, before);
-    else setStoreJointValue(name, before, { enforceVelocity: false });
+    if (onJointChange) onJointChange(name, target);
+    else setStoreJointValue(name, target, { enforceVelocity: false });
     onJointSelect?.(name);
     return true;
   }, savedDragHistory, useJointStore.getState().setDragHistory);

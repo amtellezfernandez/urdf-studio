@@ -10,6 +10,12 @@ function collectionItems(collection) {
   return items;
 }
 
+const finiteAttributeNumber = (value) => {
+  if (value === null || value === undefined || value === "") return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+};
+
 export function collectUsdStructure(stage) {
   const joints = [];
   const links = [];
@@ -63,8 +69,10 @@ export function collectUsdStructure(stage) {
         : [Number(vector?.[0] ?? 1), Number(vector?.[1] ?? 0), Number(vector?.[2] ?? 0)];
       item.jointType = revolute ? "revolute" : prismatic ? "prismatic" : "fixed";
       item.axis = axis;
-      item.lowerLimit = Number.isFinite(Number(lower)) ? (revolute ? Number(lower) * Math.PI / 180 : Number(lower)) : (revolute ? -Math.PI : -1);
-      item.upperLimit = Number.isFinite(Number(upper)) ? (revolute ? Number(upper) * Math.PI / 180 : Number(upper)) : (revolute ? Math.PI : 1);
+      const lowerLimit = finiteAttributeNumber(lower);
+      const upperLimit = finiteAttributeNumber(upper);
+      if (lowerLimit !== undefined) item.lowerLimit = revolute ? lowerLimit * Math.PI / 180 : lowerLimit;
+      if (upperLimit !== undefined) item.upperLimit = revolute ? upperLimit * Math.PI / 180 : upperLimit;
       item.body0Path = body0 ? String(body0) : null;
       item.body1Path = body1 ? String(body1) : null;
       if (item.body0Path) referencedBodyPaths.add(item.body0Path);

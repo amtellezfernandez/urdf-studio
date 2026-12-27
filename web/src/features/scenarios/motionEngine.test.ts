@@ -18,10 +18,11 @@ const frames: RecordedKeyframe[] = [
 
 function initializeStores() {
   useJointStore.getState().setAvailableJoints(jointIds);
+  useJointStore.getState().setPoseJoints([]);
   useJointStore.getState().setJointValues(Object.fromEntries(jointIds.map((id) => [id, 0])));
   const items = jointIds.map((path) => ({
     path, name: path, parentPath: null, group: "demo", typeName: "RevoluteJoint" as const,
-    jointType: "revolute" as const,
+    jointType: "revolute" as const, axis: [0, 0, 1] as [number, number, number],
   }));
   useNativeRobotStructureStore.getState().setStructure({ joints: items, links: [], hierarchy: items });
 }
@@ -169,6 +170,71 @@ describe("createMotionEngine", () => {
     expect(legacy.useMotion.getState().motion.frames).toEqual(frames);
     expect(legacy.useMotion.getState().time).toBe(1);
     expect(legacy.useMotion.getState().autoKey).toBe(false);
+  });
+
+  it.each(["URDF", "native"] as const)("keeps %s recorded keys intact while seek, play, undo, redo, and reload apply edited bounds", (kind) => {
+    const identity = `motion-edited-limits-${kind}`;
+    const robot = kind === "URDF" ? useJointStore : useNativeRobotStructureStore;
+    const originalFrames: RecordedKeyframe[] = [
+      { time_s: 0, joints: { [jointA]: -2, [jointB]: 10 } },
+      { time_s: 2, joints: { [jointA]: 2, [jointB]: 30 } },
+    ];
+    const engine = createMotionEngine(robot, identity);
+    engine.loadKeyframes(originalFrames);
+    if (kind === "URDF") {
+      useJointStore.getState().setPoseJoints(jointIds.map((id) => ({
+        id,
+        type: "revolute" as const,
+        ...(id === jointA ? { lower: -0.25, upper: 0.25 } : {}),
+      })));
+    } else {
+      useNativeRobotStructureStore.getState().editJoint(jointA, {
+        lowerLimit: -0.25,
+        upperLimit: 0.25,
+      });
+    }
+    engine.toggleAuto();
+
+    let clock = 1000;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+    engine.seek(0);
+    expect(robot.getState().jointValues[jointA]).toBe(-0.25);
+    expect(engine.useMotion.getState().motion.frames).toEqual(originalFrames);
+    engine.seek(2);
+    expect(robot.getState().jointValues[jointA]).toBe(0.25);
+    engine.replay();
+    expect(engine.useMotion.getState().mode).toBe("play");
+    expect(robot.getState().jointValues[jointA]).toBe(-0.25);
+    clock += 500;
+    vi.advanceTimersByTime(40);
+    expect(engine.useMotion.getState().time).toBe(0.5);
+    expect(robot.getState().jointValues[jointA]).toBe(-0.25);
+    expect(engine.useMotion.getState().motion.frames).toEqual(originalFrames);
+    engine.stop();
+
+    engine.move(1, 1.5, jointA, 2);
+    const editedFrames = engine.useMotion.getState().motion.frames;
+    expect(editedFrames[1].joints[jointA]).toBe(2);
+    expect(robot.getState().jointValues[jointA]).toBe(0.25);
+    engine.undo();
+    expect(engine.useMotion.getState().motion.frames).toEqual(originalFrames);
+    expect(robot.getState().jointValues[jointA]).toBe(-0.25);
+    engine.redo();
+    expect(engine.useMotion.getState().motion.frames).toEqual(editedFrames);
+    expect(robot.getState().jointValues[jointA]).toBe(0.25);
+
+    const recovered = createMotionEngine(robot, identity);
+    expect(recovered.useMotion.getState().autoKey).toBe(true);
+    recovered.undo();
+    expect(recovered.useMotion.getState().motion.frames).toEqual(originalFrames);
+    expect(robot.getState().jointValues[jointA]).toBe(-0.25);
+    } finally {
+      engine.stop();
+      vi.useRealTimers();
+      now.mockRestore();
+    }
   });
 
   it("falls back to a compact current-motion session when history exceeds storage quota", () => {

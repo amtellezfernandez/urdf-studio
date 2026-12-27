@@ -47,7 +47,7 @@ export function recordSidebarDrag(store: object, joint: string, before: number, 
 export function useJointDragUndo(
   source: object | null,
   store: { subscribe: (listener: (state: JointState, previous: JointState) => void) => () => void },
-  restore: (joint: string, target: number, expected: number) => boolean,
+  restore: (joint: string, target: number, expected: number) => boolean | "stale",
   saved?: JointDragHistory,
   persist?: (history: JointDragHistory) => void,
 ) {
@@ -95,18 +95,30 @@ export function useJointDragUndo(
   }, [source, store, record]);
 
   const apply = useCallback((redo: boolean) => {
-    const drag = history.current[redo ? cursor.current : cursor.current - 1];
-    if (!source || !drag) return false;
-    const { joint, before, after } = drag;
-    applying.current = true;
-    try {
-      if (!restore(joint, redo ? after : before, redo ? before : after)) return false;
-    } finally {
-      applying.current = false;
+    if (!source) return false;
+    while (true) {
+      const index = redo ? cursor.current : cursor.current - 1;
+      const drag = history.current[index];
+      if (!drag) return false;
+      const { joint, before, after } = drag;
+      let result: boolean | "stale";
+      applying.current = true;
+      try {
+        result = restore(joint, redo ? after : before, redo ? before : after);
+      } finally {
+        applying.current = false;
+      }
+      if (result === "stale") {
+        history.current.splice(index, 1);
+        if (index < cursor.current) cursor.current--;
+        publish();
+        continue;
+      }
+      if (!result) return false;
+      cursor.current += redo ? 1 : -1;
+      publish();
+      return true;
     }
-    cursor.current += redo ? 1 : -1;
-    publish();
-    return true;
   }, [source, restore, publish]);
 
   useEffect(() => {
