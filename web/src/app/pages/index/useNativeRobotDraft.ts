@@ -28,6 +28,7 @@ type StoredNativeDraft = {
   files: Array<{ path: string; blob: Blob }>;
   jointValues?: Record<string, number>;
   selectedPath?: string | null;
+  dragHistory?: NativeRobotSource["dragHistory"];
   jointEdits?: NativeRobotSource["jointEdits"];
   checkpoint?: NativeCheckpoint;
   urdfCheckpoint?: UrdfCheckpoint;
@@ -58,6 +59,7 @@ const writeDraft = async (source: NativeRobotSource, draftId: string, checkpoint
     files,
     checkpoint,
     selectedPath: source.selectedPath,
+    dragHistory: source.dragHistory,
     jointValues: source.jointValues,
     jointEdits: source.jointEdits,
     draftId,
@@ -73,6 +75,7 @@ const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
   url: draft.url,
   jointValues: draft.jointValues,
   selectedPath: draft.selectedPath,
+  dragHistory: draft.dragHistory,
   jointEdits: draft.jointEdits,
   files: draft.files.map(({ path, blob }) => {
     const file = new File([blob], path.split("/").pop() || "asset", { type: blob.type });
@@ -130,10 +133,11 @@ export const useNativeRobotDraft = ({
     const { format } = nativeRobotSource;
     void writeDraft(nativeRobotSource, draftId, saved).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
     return useNativeRobotStructureStore.subscribe((state, previous) => {
-      if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath && state.jointEdits === previous.jointEdits)) return;
+      if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath && state.jointEdits === previous.jointEdits && state.dragHistory === previous.dragHistory)) return;
       try {
         localStorage.setItem(NATIVE_DRAFT_STORAGE.poseKey, JSON.stringify({
           draftId, values: state.jointValues, selectedPath: state.selectedPath, jointEdits: state.jointEdits,
+          dragHistory: state.dragHistory,
         }));
       } catch {
         toast.error(`Browser storage could not save the ${format} pose.`);
@@ -165,6 +169,7 @@ export const useNativeRobotDraft = ({
         source.jointValues = pose.values;
         source.selectedPath = pose.selectedPath;
         source.jointEdits = pose.jointEdits;
+        source.dragHistory = pose.dragHistory;
       }
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
     restored.current = recoveryDraft.checkpoint;
@@ -181,10 +186,10 @@ export const useNativeRobotDraft = ({
 
   const saveNative = async () => {
     const current = active.current;
-    const { structure, jointValues, jointEdits, selectedPath } = useNativeRobotStructureStore.getState();
+    const { structure, jointValues, jointEdits, selectedPath, dragHistory } = useNativeRobotStructureStore.getState();
     if (!current || !structure) throw new Error("Wait for the robot to finish loading.");
     const saved = { jointValues, jointEdits, selectedPath };
-    await writeDraft({ ...current.source, ...saved }, current.id, saved);
+    await writeDraft({ ...current.source, ...saved, dragHistory }, current.id, saved);
     if (active.current === current) setCheckpoint(saved);
   };
 
@@ -195,6 +200,7 @@ export const useNativeRobotDraft = ({
     setNativeRobotSource({
       ...nativeRobotSource,
       ...checkpoint,
+      dragHistory: undefined,
       viewerRevision: (nativeRobotSource.viewerRevision ?? 0) + 1,
     });
   };

@@ -201,7 +201,12 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   }, shoulder.body1Path);
   assert.ok(point);
   const box = await canvas.boundingBox();
-  await checkDragHistory(reopenedPage, reopenedSlider, () => reopenedFrame.evaluate(readPose), async () => {
+  const currentPose = async () => {
+    const viewer = await reopenedPage.locator('iframe[src*="usd-viewer"]').elementHandle();
+    const frame = await viewer.contentFrame();
+    return frame.evaluate(readPose);
+  };
+  await checkDragHistory(reopenedPage, reopenedSlider, currentPose, async () => {
     await reopenedPage.mouse.move(box.x + point.x, box.y + point.y);
     for (const [direction, limit] of [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]]) {
       await checkViewportDrag(reopenedPage, reopenedSlider, box, point, direction, limit);

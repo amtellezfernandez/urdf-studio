@@ -5,6 +5,19 @@ import { jointHistoryCommand } from "../../../public/studioViewport.js";
 type JointState = { jointValues: Record<string, number> };
 type JointDrag = { joint: string; before: number; after: number };
 
+export type JointDragHistory = { entries: JointDrag[]; cursor: number };
+const MAX_DRAGS = 50;
+
+function restoreHistory(saved?: JointDragHistory): JointDragHistory {
+  if (!saved || !Array.isArray(saved.entries) || saved.entries.length > MAX_DRAGS ||
+      !Number.isInteger(saved.cursor) || saved.cursor < 0 || saved.cursor > saved.entries.length ||
+      !saved.entries.every(drag => drag && typeof drag.joint === "string" &&
+        Number.isFinite(drag.before) && Number.isFinite(drag.after))) {
+    return { entries: [], cursor: 0 };
+  }
+  return { entries: [...saved.entries], cursor: saved.cursor };
+}
+
 type RecordDrag = (joint: string, before: number, after: number) => void;
 
 // The sidebar and viewer are siblings. Route completed gestures to the active
@@ -19,28 +32,36 @@ export function useJointDragUndo(
   source: object | null,
   store: { subscribe: (listener: (state: JointState, previous: JointState) => void) => () => void },
   restore: (joint: string, target: number, expected: number) => boolean,
+  saved?: JointDragHistory,
+  persist?: (history: JointDragHistory) => void,
 ) {
   const history = useRef<JointDrag[]>([]);
   const cursor = useRef(0);
   const applying = useRef(false);
+  const publish = useCallback(() => {
+    persist?.({ entries: [...history.current], cursor: cursor.current });
+  }, [persist]);
   useEffect(() => {
-    history.current = [];
-    cursor.current = 0;
+    const restored = restoreHistory(saved);
+    history.current = restored.entries;
+    cursor.current = restored.cursor;
     if (!source) return;
     return store.subscribe((state, previous) => {
-      if (!applying.current && state.jointValues !== previous.jointValues) {
+      if (!applying.current && state.jointValues !== previous.jointValues && cursor.current < history.current.length) {
         history.current.length = cursor.current;
+        publish();
       }
     });
-  }, [source, store]);
+  }, [source, store, saved, publish]);
 
   const record = useCallback((joint: string, before: number, after: number) => {
     if (!Number.isFinite(before) || !Number.isFinite(after) || before === after) return;
     history.current.length = cursor.current;
     history.current.push({ joint, before, after });
-    if (history.current.length > 50) history.current.shift();
+    if (history.current.length > MAX_DRAGS) history.current.shift();
     cursor.current = history.current.length;
-  }, []);
+    publish();
+  }, [publish]);
 
   useEffect(() => {
     if (!source) return;
@@ -61,8 +82,9 @@ export function useJointDragUndo(
       applying.current = false;
     }
     cursor.current += redo ? 1 : -1;
+    publish();
     return true;
-  }, [source, restore]);
+  }, [source, restore, publish]);
 
   useEffect(() => {
     if (!source) return;

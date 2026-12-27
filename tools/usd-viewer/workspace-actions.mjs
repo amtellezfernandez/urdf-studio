@@ -71,6 +71,14 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
     return { value: after, pose: await readPose() };
   };
   const changed = await dragSlider(viewport, 0.15);
+  if (dragViewport) {
+    await page.reload();
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page.getByRole("button", { name: "Recover", exact: true }).click();
+    await expect(slider).toBeVisible({ timeout: 60000 });
+    await expect.poll(angle).toBeCloseTo(changed.value, 6);
+    await expect.poll(readPose, { timeout: 45000 }).toEqual(changed.pose);
+  }
   const steps = [
     ["Control+z", viewport],
     ...(dragViewport ? [["Control+z", original], ["Control+y", viewport]] : []),

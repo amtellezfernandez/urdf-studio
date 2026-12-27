@@ -1,6 +1,6 @@
 import { useGPUMode } from "@/shared/hooks/use-gpu-mode";
 import { studioViewportSettings } from "@/features/viewer/ViewerSceneChrome";
-import { useJointDragUndo } from "@/features/viewer/useJointDragUndo";
+import { useJointDragUndo, type JointDragHistory } from "@/features/viewer/useJointDragUndo";
 import { useEffect, useRef, useState } from "react";
 import {
   useNativeRobotStructureStore,
@@ -18,6 +18,7 @@ export type NativeRobotSource = {
   label: string;
   jointValues?: Record<string, number>;
   selectedPath?: string | null;
+  dragHistory?: JointDragHistory;
   jointEdits?: Record<string, JointEdit>;
   url?: string;
 };
@@ -46,11 +47,13 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const viewerValues = useRef<Record<string, number> | null>(null);
   const { record, apply } = useJointDragUndo(source, useNativeRobotStructureStore, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
-    if (state.jointValues[path] !== expected || !state.structure?.joints.some(joint => joint.path === path)) return false;
+    const joint = state.structure?.joints.find(item => item.path === path);
+    if (!joint || state.jointValues[path] !== expected ||
+        target < (joint.lowerLimit ?? -Infinity) || target > (joint.upperLimit ?? Infinity)) return false;
     state.setJointValue(path, target);
     state.selectPath(path);
     return true;
-  });
+  }, source.dragHistory, useNativeRobotStructureStore.getState().setDragHistory);
 
   useEffect(() => {
     setStructure(null);
@@ -102,7 +105,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
       }
       if (event.data?.type === "USD_STRUCTURE" || event.data?.type === "MJCF_STRUCTURE") {
         const structure = event.data.structure as NativeRobotStructure;
-        setStructure(structure);
+        setStructure(structure, source.dragHistory);
         if (source.jointValues) setJointValues(source.jointValues);
         for (const [path, edit] of Object.entries(source.jointEdits ?? {})) {
           useNativeRobotStructureStore.getState().editJoint(path, edit);
@@ -119,7 +122,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, record, apply]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, source.dragHistory, record, apply]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

@@ -1,3 +1,4 @@
+import type { JointDragHistory } from "@/features/viewer/useJointDragUndo";
 import { create } from "zustand";
 
 export type NativeRobotStructureItem = {
@@ -34,7 +35,9 @@ type NativeRobotStructureState = {
   initialJointValues: Record<string, number>;
   jointEdits: Record<string, JointEdit>;
   editJoint: (path: string, edit: JointEdit) => void;
-  setStructure: (structure: NativeRobotStructure | null) => void;
+  dragHistory?: JointDragHistory;
+  setDragHistory: (dragHistory: JointDragHistory) => void;
+  setStructure: (structure: NativeRobotStructure | null, dragHistory?: JointDragHistory) => void;
   selectPath: (path: string | null) => void;
   togglePathVisibility: (path: string) => void;
   setJointValue: (path: string, value: number) => void;
@@ -69,11 +72,12 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
       initialJointValues: { ...state.initialJointValues, [path]: clamp(state.initialJointValues[path] ?? 0) },
     };
   }),
-  setStructure: (structure) => {
+  setDragHistory: (dragHistory) => set({ dragHistory }),
+  setStructure: (structure, dragHistory) => {
     const initialJointValues = Object.fromEntries(
       (structure?.joints ?? []).map((joint) => [joint.path, 0])
     );
-    set({ structure, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
+    set({ structure, dragHistory, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
   },
   selectPath: (path) => set({ selectedPath: path }),
   togglePathVisibility: (path) =>
