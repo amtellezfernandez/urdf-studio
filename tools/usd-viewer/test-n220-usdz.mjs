@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
-import { Matrix4 } from "three";
+import { Matrix4, Quaternion, Vector3 } from "three";
 
 const fixture = new URL("./fixtures/n-220-27-posed.usdz.gz", import.meta.url);
 
@@ -120,7 +120,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await packageFile.saveAs(join(second, "second.usdz"));
   await page.close();
 
-  const { page: reopenedPage, pose: reopened } = await openPackage(browser, second);
+  const { page: reopenedPage, frame: reopenedFrame, pose: reopened } = await openPackage(browser, second);
   await reopenedPage.getByText("joint_2", { exact: true }).first().click();
   await expect(reopenedPage.getByRole("combobox", { name: "Joint axis" })).toHaveText(newAxis);
   const reopenedSlider = reopenedPage.getByRole("slider", { name: "Move joint_2" });
@@ -131,5 +131,56 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
     assert.ok(delta < tolerance, `${joint} world transform changed by ${delta} after reopen`);
     t.diagnostic(`${joint} maximum world-transform error: ${delta}`);
   }
+  const canvas = reopenedFrame.locator("canvas");
+  const shoulder = await reopenedFrame.evaluate(() => window.usdStructure.joints.find(item => item.name === "joint_2"));
+  const parentFrame = await reopenedFrame.evaluate(async path => {
+    const { Matrix4 } = await import("three");
+    const body = window.usdStage.GetPrimAtPath(path);
+    const frame = new Matrix4();
+    for (const op of body.GetAttribute("xformOpOrder").Get()) {
+      const value = body.GetAttribute(op).Get();
+      if (op.startsWith("xformOp:transform")) frame.multiply(new Matrix4().fromArray(Array.from(value).flat()));
+      if (op.startsWith("xformOp:orient")) frame.multiply(new Matrix4().makeRotationFromQuaternion(
+        new (await import("three")).Quaternion(value[1], value[2], value[3], value[0])
+      ));
+    }
+    return frame.premultiply(window.usdRoot.matrixWorld).toArray();
+  }, shoulder.body0Path);
+  const worldAxis = new Vector3(...shoulder.axis).applyQuaternion(new Quaternion(...shoulder.localRotation))
+    .transformDirection(new Matrix4().fromArray(parentFrame));
+  const point = await canvas.evaluate(async (element, body) => {
+    const { Box3, Vector3, Raycaster, Vector2 } = await import("three");
+    const meshes = [];
+    window.usdRoot.traverseVisible(mesh => { if (mesh.isMesh) meshes.push(mesh); });
+    const target = meshes.find(mesh => mesh.userData.usdPath?.startsWith(body + "/"));
+    const center = new Box3().setFromObject(target).getCenter(new Vector3()).project(window.camera);
+    const ray = new Raycaster();
+    for (let radius = 0; radius <= 90; radius += 3) {
+      for (let dx = -radius; dx <= radius; dx += 3) {
+        for (let dy = -radius; dy <= radius; dy += 3) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+          const x = Math.round((center.x + 1) * element.clientWidth / 2 + dx);
+          const y = Math.round((1 - center.y) * element.clientHeight / 2 + dy);
+          ray.setFromCamera(new Vector2(2 * x / element.clientWidth - 1, 1 - 2 * y / element.clientHeight), window.camera);
+          if (ray.intersectObjects(meshes, false)[0]?.object.userData.usdPath?.startsWith(body + "/")) return { x, y };
+        }
+      }
+    }
+  }, shoulder.body1Path);
+  assert.ok(point);
+  const box = await canvas.boundingBox();
+  await reopenedPage.mouse.move(box.x + point.x, box.y + point.y);
+  await reopenedPage.mouse.down();
+  for (const [direction, limit] of [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]]) {
+    await reopenedPage.mouse.move(box.x + point.x, box.y + point.y + direction * box.height, { steps: 6 });
+    await expect.poll(async () => Number(await reopenedSlider.getAttribute("aria-valuenow"))).toBeCloseTo(limit, 5);
+    const moved = await reopenedFrame.evaluate(readPose);
+    const delta = new Matrix4().fromArray(moved.shoulder).multiply(new Matrix4().fromArray(reopened.shoulder).invert());
+    const rotation = new Matrix4().makeRotationAxis(worldAxis, limit);
+    assert.ok(error(delta.elements.slice(0, 12), rotation.elements.slice(0, 12)) < tolerance,
+      `Axis ${worldAxis.toArray()} at ${limit}, actual rotation ${delta.elements.slice(0, 12)}`);
+    assert.ok(error(relativeElbow(moved), relativeElbow(reopened)) < tolerance);
+  }
+  await reopenedPage.mouse.up();
   t.diagnostic(`Elbow transform error relative to shoulder: ${bendError}`);
 });

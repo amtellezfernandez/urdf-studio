@@ -43,7 +43,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
   const jointEdits = useNativeRobotStructureStore(state => state.jointEdits);
   const viewerValues = useRef<Record<string, number> | null>(null);
-  const { record, apply } = useJointDragUndo(source.format === "MJCF" ? source : null, useNativeRobotStructureStore, (path, target, expected) => {
+  const { record, apply } = useJointDragUndo(source, useNativeRobotStructureStore, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
     if (state.jointValues[path] !== expected || !state.structure?.joints.some(joint => joint.path === path)) return false;
     state.setJointValue(path, target);
@@ -64,9 +64,10 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     const handleMessage = (event: MessageEvent): void => {
       if (event.source !== frameRef.current?.contentWindow) return;
-      if (source.format === "MJCF" && event.data?.type === "MJCF_UNDO_DRAG") apply(false);
-      if (source.format === "MJCF" && event.data?.type === "MJCF_REDO_DRAG") apply(true);
-      if (source.format === "MJCF" && event.data?.type === "MJCF_DRAG_END") {
+      if (event.data?.type === "NATIVE_DRAG_HISTORY" && ["undo", "redo"].includes(event.data.command)) {
+        apply(event.data.command === "redo");
+      }
+      if (event.data?.type === "NATIVE_DRAG_END") {
         const { path, before, after } = event.data;
         const state = useNativeRobotStructureStore.getState();
         const joint = state.structure?.joints.find(item => item.path === path);
@@ -75,7 +76,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
           record(path, before, after);
         }
       }
-      if (event.data?.type === "MJCF_JOINT_CHANGE" && source.format === "MJCF") {
+      if (event.data?.type === "NATIVE_JOINT_CHANGE") {
         const { path, value } = event.data;
         const state = useNativeRobotStructureStore.getState();
         const joint = state.structure?.joints.find(item => item.path === path);
@@ -84,7 +85,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         state.setJointValue(path, value);
         viewerValues.current = useNativeRobotStructureStore.getState().jointValues;
       }
-      if (event.data?.type === "MJCF_SELECT" && source.format === "MJCF") {
+      if (event.data?.type === "NATIVE_SELECT") {
         const { structure, selectPath } = useNativeRobotStructureStore.getState();
         const path = event.data.path;
         if (path === null || structure?.joints.some(item => item.path === path) ||
@@ -146,7 +147,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;
     // A delayed echo of a drag sample would rewind the pose in the iframe.
-    if (source.format === "MJCF" && jointValues === viewerValues.current) return;
+    if (jointValues === viewerValues.current) return;
     frameRef.current.contentWindow.postMessage({ type: `${source.format}_SET_JOINT_VALUES`, values: jointValues, edits: jointEdits }, window.location.origin);
   }, [jointValues, jointEdits, ready, source.format]);
 

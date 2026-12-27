@@ -15,6 +15,64 @@ export function jointDragValue(start, clientY, height, wheelOffset = 0) {
   return Math.min(upper, Math.max(lower, value));
 }
 
+// A native joint gesture owns the pointer until release. Empty space remains available to orbit.
+export function bindNativeJointDrag({ controls, pick, select, read, write, enabled = () => true, hover }) {
+  const canvas = controls.domElement;
+  let press = null;
+  const post = (type, payload = {}) => window.parent.postMessage({ type, ...payload }, window.location.origin);
+  const end = () => {
+    if (press?.joint) {
+      controls.enabled = true;
+      const { joint, angle } = press;
+      const after = read(joint);
+      if (after !== angle) post("NATIVE_DRAG_END", { path: joint.path, before: angle, after });
+    }
+    press = null;
+  };
+  window.addEventListener("keydown", event => {
+    const command = jointHistoryCommand(event);
+    if (!command || press || !enabled()) return;
+    event.preventDefault();
+    post("NATIVE_DRAG_HISTORY", { command });
+  });
+  canvas.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+        !enabled() || press) return;
+    const { path, joint } = pick(event);
+    press = { x: event.clientX, y: event.clientY, id: event.pointerId, path, joint };
+    if (!joint) return;
+    Object.assign(press, {
+      angle: read(joint),
+      lower: joint.lowerLimit ?? -Infinity,
+      upper: joint.upperLimit ?? Infinity,
+    });
+    controls.enabled = false;
+    canvas.setPointerCapture(event.pointerId);
+    select(joint.path);
+  }, true);
+  canvas.addEventListener("pointermove", event => {
+    if (!event.buttons) hover?.(event);
+    if (!press?.joint || press.id !== event.pointerId) return;
+    const value = jointDragValue(press, event.clientY, canvas.clientHeight);
+    if (value === read(press.joint)) return;
+    write(press.joint, value);
+    post("NATIVE_JOINT_CHANGE", { path: press.joint.path, value });
+  });
+  canvas.addEventListener("pointerleave", () => hover?.(null));
+  canvas.addEventListener("pointerup", event => {
+    if (!press || press.id !== event.pointerId) return;
+    const { path, joint, x, y } = press;
+    end();
+    if (!joint && Math.hypot(event.clientX - x, event.clientY - y) <= 4) select(path);
+  }, true);
+  const cancel = event => {
+    if (press?.id === event.pointerId) end();
+  };
+  canvas.addEventListener("pointercancel", cancel);
+  canvas.addEventListener("lostpointercapture", cancel);
+  return { end, get active() { return Boolean(press?.joint); } };
+}
+
 export function bindStudioOrbit(controls) {
   const { domElement, mouseButtons } = controls;
   const syncButtons = event => {

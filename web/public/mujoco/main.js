@@ -1,5 +1,5 @@
 
-import { configureStudioViewport, jointDragValue, jointHistoryCommand } from "../studioViewport.js";
+import { configureStudioViewport, bindNativeJointDrag } from "../studioViewport.js";
 import * as THREE from "three";
 
 import {
@@ -104,76 +104,26 @@ export class Mujoco {
     this.originalMaterials = new Map();
     this.hoveredBody = null;
     this.selectedBody = null;
-    const canvas = this.renderer.domElement;
-    window.addEventListener("keydown", event => {
-      const command = jointHistoryCommand(event);
-      if (command && !this.press && this.params.paused) {
-        event.preventDefault();
-        const type = command === "redo" ? "MJCF_REDO_DRAG" : "MJCF_UNDO_DRAG";
-        window.parent.postMessage({ type }, window.location.origin);
-      }
+    const address = joint => this.model.jnt_qposadr[Number(joint.path.split("/")[1])];
+    this.drag = bindNativeJointDrag({
+      controls: this.controls,
+      enabled: () => Boolean(this.structure && this.params.paused),
+      hover: event => this.setHover(event ? this.pickBody(event) : null),
+      pick: event => {
+        const body = this.pickBody(event);
+        const path = body ? `body/${body.bodyID}` : null;
+        return { path, joint: this.structure.joints.find(item => item.body1Path === path) };
+      },
+      select: path => {
+        this.selectPath(path);
+        window.parent.postMessage({ type: "NATIVE_SELECT", path }, window.location.origin);
+      },
+      read: joint => this.state.qpos[address(joint)],
+      write: (joint, value) => {
+        this.state.qpos[address(joint)] = value;
+        this.simulation.forward();
+      },
     });
-    canvas.addEventListener("pointerdown", event => {
-      if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
-          !this.structure || !this.params.paused || this.press) return;
-      const body = this.pickBody(event);
-      const path = body ? `body/${body.bodyID}` : null;
-      const joint = this.structure.joints.find(item => item.body1Path === path);
-      this.press = { x: event.clientX, y: event.clientY, id: event.pointerId, path, joint };
-      if (!joint) return;
-      const id = Number(joint.path.split("/")[1]);
-      const addr = this.model.jnt_qposadr[id];
-      Object.assign(this.press, {
-        addr,
-        angle: this.state.qpos[addr],
-        lower: joint.lowerLimit ?? -Infinity,
-        upper: joint.upperLimit ?? Infinity,
-      });
-      this.controls.enabled = false;
-      canvas.setPointerCapture(event.pointerId);
-      this.selectBodyPath(joint.path);
-    }, true);
-    canvas.addEventListener("pointermove", event => {
-      if (!event.buttons) this.setHover(this.pickBody(event));
-      const press = this.press;
-      if (!press?.joint || press.id !== event.pointerId) return;
-      const value = jointDragValue(press, event.clientY, canvas.clientHeight);
-      if (value === this.state.qpos[press.addr]) return;
-      this.state.qpos[press.addr] = value;
-      this.simulation.forward();
-      window.parent.postMessage({ type: "MJCF_JOINT_CHANGE", path: press.joint.path, value }, window.location.origin);
-    });
-    canvas.addEventListener("pointerleave", () => this.setHover(null));
-    canvas.addEventListener("pointerup", event => {
-      const press = this.press;
-      if (!press || press.id !== event.pointerId) return;
-      this.endPress();
-      if (!press.joint && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 4) {
-        this.selectBodyPath(press.path);
-      }
-    }, true);
-    const cancel = event => {
-      if (this.press?.id === event.pointerId) this.endPress();
-    };
-    canvas.addEventListener("pointercancel", cancel);
-    canvas.addEventListener("lostpointercapture", cancel);
-  }
-
-  endPress() {
-    if (this.press?.joint) {
-      this.controls.enabled = true;
-      const { addr, angle, joint } = this.press;
-      const value = this.state.qpos[addr];
-      if (value !== angle) {
-        window.parent.postMessage({ type: "MJCF_DRAG_END", path: joint.path, before: angle, after: value }, window.location.origin);
-      }
-    }
-    this.press = null;
-  }
-
-  selectBodyPath(path) {
-    this.selectPath(path);
-    window.parent.postMessage({ type: "MJCF_SELECT", path }, window.location.origin);
   }
 
   pickBody(event) {
@@ -226,7 +176,7 @@ export class Mujoco {
     if (this.params["paused"]) {
       this.dragStateManager.disable();
     } else {
-      this.endPress();
+      this.drag.end();
       this.dragStateManager.enable();
     }
   }
@@ -312,7 +262,7 @@ export class Mujoco {
         this.mujoco_time += timestep * 1000.0;
       }
     } else if (this.params["paused"]) {
-      if (!this.press?.joint) this.simulation.forward();
+      if (!this.drag.active) this.simulation.forward();
     }
 
     // Update body transforms from current simulation state
@@ -457,7 +407,7 @@ window.addEventListener("message", async (event) => {
         }
         break;
       case "LOAD_SCENE":
-        viewer.endPress();
+        viewer.drag.end();
         viewer.setHover(null);
         viewer.selectPath(null);
         viewer.structure = null;

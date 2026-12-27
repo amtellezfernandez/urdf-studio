@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { test } from "node:test";
+import { Quaternion, Vector3 } from "three";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -242,6 +243,22 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await expect(axis).toHaveText(newAxis);
   await expect(slider).toHaveAttribute("aria-valuemin", "-1.2");
   await expect(slider).toHaveAttribute("aria-valuemax", "1.3");
+  const pick = await shoulderPoint();
+  expect(pick).toBeDefined();
+  const bounds = await canvas.boundingBox();
+  const start = await canvas.evaluate(() => Array.from(window.viewer.state.xquat.slice(4, 8)));
+  const rotation = values => new Quaternion(values[1], values[2], values[3], values[0]);
+  await page.mouse.move(bounds.x + pick.x, bounds.y + pick.y);
+  await page.mouse.down();
+  for (const [direction, limit] of [[-1, 1.3], [1, -1.2]]) {
+    await page.mouse.move(bounds.x + pick.x, bounds.y + pick.y + direction * bounds.height, { steps: 6 });
+    await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(limit, 5);
+    await expect.poll(async () => (await pose()).shoulder).toBeCloseTo(limit, 5);
+    const current = await canvas.evaluate(() => Array.from(window.viewer.state.xquat.slice(4, 8)));
+    const expectedRotation = rotation(start).multiply(new Quaternion().setFromAxisAngle(new Vector3(...expected.axis), limit));
+    expect(rotation(current).angleTo(expectedRotation)).toBeLessThan(1e-5);
+  }
+  await page.mouse.up();
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
   await expect(slider).toHaveCount(0);
 });

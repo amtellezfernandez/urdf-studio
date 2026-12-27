@@ -1,6 +1,8 @@
-import { configureStudioViewport } from "../studioViewport.js";
+import { bindNativeJointDrag, configureStudioViewport } from "../studioViewport.js";
 import {
   Vector3,
+  Vector2,
+  Raycaster,
   Matrix4,
   Quaternion,
   Box3,
@@ -463,6 +465,20 @@ export function init(options = { container: null, hdrPath: null }) {
         ));
         controls.target.set(0, 0, 0);
         controls.update();
+        bindNativeJointDrag({
+          controls,
+          enabled: () => Boolean(window.usdRoot && window.usdStructure),
+          pick: pickUsdJoint,
+          select: path => {
+            applyUsdSelection(path);
+            post("NATIVE_SELECT", { path });
+          },
+          read: joint => usdJointValues.get(joint.path) ?? 0,
+          write: (joint, value) => {
+            usdJointValues.set(joint.path, value);
+            applyUsdJointValues(window.usdStructure.joints);
+          },
+        });
 
         window.addEventListener("resize", onWindowResize);
 
@@ -960,9 +976,33 @@ function forUsdObjects(callback) {
   if (window.usdRoot?.traverse) window.usdRoot.traverse(callback);
 }
 
+function pickUsdJoint(event) {
+  const box = window.renderer.domElement.getBoundingClientRect();
+  const pointer = new Vector2(
+    2 * (event.clientX - box.left) / box.width - 1,
+    1 - 2 * (event.clientY - box.top) / box.height
+  );
+  const ray = new Raycaster();
+  ray.setFromCamera(pointer, window.camera);
+  const meshes = [];
+  window.usdRoot.traverseVisible(object => {
+    if (object.isMesh) meshes.push(object);
+  });
+  const hit = ray.intersectObjects(meshes, false)[0];
+  if (!hit) return { path: null };
+  let object = hit.object;
+  while (object && !object.userData.usdPath) object = object.parent;
+  const path = object?.userData.usdPath;
+  const joint = window.usdStructure.joints
+    .filter(item => item.body1Path && (path === item.body1Path || path?.startsWith(item.body1Path + "/")))
+    .sort((a, b) => b.body1Path.length - a.body1Path.length)[0];
+  return { path: joint?.body1Path ?? null, joint: joint?.jointType === "fixed" ? null : joint };
+}
+
 function applyUsdSelection(path) {
+  const body = window.usdStructure?.joints.find(joint => joint.path === path)?.body1Path ?? path;
   forUsdObjects((object) => {
-    const selected = Boolean(path) && object.userData?.usdPath === path;
+    const selected = Boolean(body) && (object.userData?.usdPath === body || object.userData?.usdPath?.startsWith(body + "/"));
     object.userData ??= {};
     if (selected && object.material?.emissive?.set) {
       if (object.userData.usdPreviousEmissive === undefined) {
