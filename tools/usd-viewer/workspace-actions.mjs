@@ -87,6 +87,7 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
   if (dragViewport) await recover(changed);
   await checkStep("Control+z", viewport);
   if (dragViewport) {
+    await recover(viewport);
     await checkStep("Control+z", original);
     await recover(original);
     await checkStep("Control+y", viewport);
