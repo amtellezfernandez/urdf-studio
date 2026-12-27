@@ -104,6 +104,8 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
   expect(branched.value).not.toBe(changed.value);
   expect(branched.pose).not.toEqual(viewport.pose);
   await checkStep("Control+y", branched);
+  await recover(branched);
+  await checkStep("Control+y", branched);
   await checkStep("Control+z", viewport);
   await checkStep("Control+z", original);
   const replacement = await dragSlider(original, 0.08);
