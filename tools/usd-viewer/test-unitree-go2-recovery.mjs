@@ -4,12 +4,18 @@ import { chromium } from "playwright";
 import { expect } from "playwright/test";
 
 const joint = "FL_hip_joint";
+const go2Joints = [
+  "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
+  "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
+  "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint",
+  "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint",
+];
 const repo = "https://github.com/unitreerobotics/unitree_ros";
 const path = "robots/go2_description/urdf/go2_description.urdf";
 const a1Path = "robots/a1_description/urdf/a1.urdf";
 
-async function snapshot(page) {
-  return page.evaluate(async name => {
+async function snapshot(page, names = [joint], includeMeshes = true) {
+  return page.evaluate(async ({ jointNames, includeMeshes }) => {
     const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
     const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
     if (!fiber) return null;
@@ -17,31 +23,42 @@ async function snapshot(page) {
     for (const root of _roots.values()) {
       let robot;
       root.store.getState().scene.traverseVisible(node => {
-        if (node.isURDFRobot && node.joints[name]) robot = node;
+        if (node.isURDFRobot && jointNames.every(name => node.joints[name])) robot = node;
       });
       if (!robot) continue;
       robot.updateMatrixWorld(true);
-      const meshes = {};
-      for (const [link, object] of Object.entries(robot.links)) {
-        const visuals = object.children.filter(child => child.isURDFVisual);
-        for (const visual of visuals) {
-          if (!visual.children.length) return null;
-          visual.traverse(child => {
-            if (!child.isMesh) return;
-            const positions = child.geometry.attributes.position;
-            (meshes[link] ??= []).push([positions.count, ...positions.array.slice(0, 9)]);
-          });
+      const store = useJointStore.getState().jointValues;
+      const joints = Object.fromEntries(jointNames.map(name => [name, {
+        limit: { lower: robot.joints[name].limit.lower, upper: robot.joints[name].limit.upper },
+        store: store[name], rendered: robot.joints[name].angle,
+        frame: Array.from(robot.joints[name].matrixWorld.elements),
+      }]));
+      let meshes;
+      if (includeMeshes) {
+        meshes = {};
+        for (const [link, object] of Object.entries(robot.links)) {
+          const visuals = object.children.filter(child => child.isURDFVisual);
+          for (const visual of visuals) {
+            if (!visual.children.length) return null;
+            visual.traverse(child => {
+              if (!child.isMesh) return;
+              const positions = child.geometry.attributes.position;
+              (meshes[link] ??= []).push([positions.count, ...positions.array.slice(0, 9)]);
+            });
+          }
         }
       }
+      const primary = joints[jointNames[0]];
       return {
-        angle: useJointStore.getState().jointValues[name],
-        rendered: robot.joints[name].angle,
-        frame: robot.joints[name].matrixWorld.elements,
+        angle: primary.store,
+        rendered: primary.rendered,
+        frame: primary.frame,
+        joints,
         meshes,
       };
     }
     return null;
-  }, joint);
+  }, { jointNames: names, includeMeshes });
 }
 
 test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores each robot's meshes", async t => {
@@ -60,45 +77,98 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
   const input = page.getByPlaceholder(/owner\/repository/);
   const picker = page.getByRole("dialog", { name: "Choose a robot" });
   const load = page.getByRole("button", { name: "Load", exact: true }).first();
-  async function importRobot(file) {
+  async function importRobot(file, names = [joint]) {
     await input.fill(repo);
     await input.press("Enter");
     await picker.getByRole("button", { name: file, exact: true }).click({ timeout: 60000 });
     await expect(picker.getByText("Mesh references checked")).toBeVisible({ timeout: 60000 });
     await picker.getByRole("button", { name: "Load", exact: true }).click();
-    await expect.poll(() => snapshot(page), { timeout: 60000 }).not.toBeNull().catch(async error => {
+    await expect.poll(() => snapshot(page, names), { timeout: 60000 }).not.toBeNull().catch(async error => {
       console.error((await page.locator("body").innerText()).slice(-500));
       throw error;
     });
-    return snapshot(page);
+    return snapshot(page, names);
   }
-  const original = await importRobot(path);
+  const original = await importRobot(path, go2Joints);
   assert.equal(Object.keys(original.meshes).length, 17);
-  for (const group of ["Leg1", "Leg2", "Leg3", "Leg4"]) {
-    if (await page.getByText(joint, { exact: true }).first().isVisible()) break;
-    await page.getByText(group, { exact: true }).click();
+  const dismissLoadIssues = page.getByRole("button", { name: "Dismiss load issues", exact: true });
+  if (await dismissLoadIssues.count()) await dismissLoadIssues.click();
+  const startupJoints = original.joints;
+  assert.ok(startupJoints, "Go2 joints are available after load");
+  for (const name of go2Joints) {
+    const state = startupJoints[name];
+    assert.ok(Number.isFinite(state.limit.lower) && Number.isFinite(state.limit.upper) && state.limit.lower < state.limit.upper,
+      `${name} has valid robot.joints[name].limit bounds`);
+    assert.ok(state.store >= state.limit.lower && state.store <= state.limit.upper, `${name} store value is within limits`);
+    assert.ok(state.rendered >= state.limit.lower && state.rendered <= state.limit.upper, `${name} rendered value is within limits`);
+    assert.ok(Math.abs(state.store - state.rendered) < 0.001, `${name} store and rendered values agree`);
   }
-  await page.getByText(joint, { exact: true }).first().click({ timeout: 3000 });
-  const angle = page.locator("label").filter({ hasText: /^Angle$/ }).locator("..").locator("input");
-  await angle.fill("0.4");
-  await angle.press("Enter");
+  for (const name of ["FL_calf_joint", "FR_calf_joint", "RL_calf_joint", "RR_calf_joint"]) {
+    assert.equal(startupJoints[name].store, startupJoints[name].limit.upper, `${name} starts exactly at its upper limit in the store`);
+    assert.equal(startupJoints[name].rendered, startupJoints[name].limit.upper, `${name} starts exactly at its upper limit in the renderer`);
+  }
+  const targets = {
+    FL_hip_joint: 0.4, FR_hip_joint: 0.3, RL_hip_joint: -0.2, RR_hip_joint: -0.1,
+    FL_thigh_joint: 0.5, FR_thigh_joint: 0.6, RL_thigh_joint: 0.7, RR_thigh_joint: 0.8,
+    FL_calf_joint: -1.1, FR_calf_joint: -1.2, RL_calf_joint: -1.3, RR_calf_joint: -1.4,
+  };
+  assert.equal(new Set(Object.values(targets)).size, go2Joints.length, "all joint targets are distinct");
+  for (const name of go2Joints) {
+    const { lower, upper } = startupJoints[name].limit;
+    assert.ok(targets[name] >= lower && targets[name] <= upper, `${name} target is within its robot limits`);
+  }
 
-  async function settled() {
+  for (const group of ["Leg1", "Leg2", "Leg3", "Leg4"]) {
+    await page.getByText(group, { exact: true }).first().click();
+  }
+  for (const name of go2Joints) {
+    const jointText = page.getByText(name, { exact: true }).first();
+    await expect(jointText).toBeVisible();
+    await jointText.scrollIntoViewIfNeeded();
+    await jointText.click();
+    const numeric = page.getByLabel(`${name} angle (rad)`, { exact: true });
+    await expect(numeric).toBeVisible();
+    await numeric.fill(targets[name].toFixed(3));
+    await numeric.press("Enter");
+    await expect.poll(async () => {
+      const current = await snapshot(page, [name], false);
+      const state = current?.joints[name];
+      return state ? Math.max(Math.abs(state.store - targets[name]), Math.abs(state.rendered - targets[name])) : Infinity;
+    }, { timeout: 30000 }).toBeLessThan(0.001);
+  }
+
+  async function settled(expectedAngle) {
     await expect.poll(async () => {
       const current = await snapshot(page);
-      if (current?.angle !== 0.4) return Infinity;
-      return Math.abs(current.rendered - current.angle);
+      if (current?.angle !== expectedAngle) return Infinity;
+      return Math.abs(current.rendered - expectedAngle);
     }, { timeout: 60000 }).toBeLessThan(0.001);
     return snapshot(page);
   }
 
-  const edited = await settled();
+  const edited = await settled(targets[joint]);
+  const editedJoints = (await snapshot(page, go2Joints, false)).joints;
+  for (const name of go2Joints) assert.notDeepEqual(editedJoints[name].frame, startupJoints[name].frame, `${name} world matrix changed`);
   assert.notDeepEqual(edited.frame, original.frame);
   await page.reload();
-  const recovered = await settled();
+  const recovered = await settled(targets[joint]);
+  await expect.poll(async () => {
+    const current = await snapshot(page, go2Joints, false);
+    if (!current) return Infinity;
+    return Math.max(...go2Joints.flatMap(name => [
+      Math.abs(current.joints[name].store - targets[name]), Math.abs(current.joints[name].rendered - targets[name]),
+    ]));
+  }, { timeout: 60000 }).toBeLessThan(0.001);
+  const recoveredJoints = (await snapshot(page, go2Joints, false)).joints;
+  for (const name of go2Joints) {
+    assert.ok(Math.abs(recoveredJoints[name].store - targets[name]) < 0.001, `${name} store recovered`);
+    assert.ok(Math.abs(recoveredJoints[name].rendered - targets[name]) < 0.001, `${name} renderer recovered`);
+    assert.ok(recoveredJoints[name].frame.every((value, i) => Math.abs(value - editedJoints[name].frame[i]) < 0.001),
+      `${name} world matrix recovered`);
+  }
   assert.deepEqual(recovered.meshes, original.meshes);
   assert.ok(recovered.frame.every((value, i) => Math.abs(value - edited.frame[i]) < 0.001));
-  console.log("Recovered", recovered.angle, "rad on", joint, "with meshes on", Object.keys(recovered.meshes).length, "links");
+  console.log("Recovered", go2Joints.length, "Go2 leg joints and meshes on", Object.keys(recovered.meshes).length, "links");
 
   await page.getByRole("link", { name: "Go to home page" }).click();
   const a1 = await importRobot(a1Path);

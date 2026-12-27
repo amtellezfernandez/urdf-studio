@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { URDFRobot } from "urdf-loader";
 import { resolveApproachArmResetTargetValues } from "@/features/viewer/approachArmReset";
 import { getJointLimits, type JointLimits } from "@/shared/lib/urdfBrowser";
+import { clampNumber } from "@/shared/lib/numeric";
 import { applyJointValues } from "@/shared/lib/urdf-joints";
 import { useJointStore } from "@/shared/store/useJointStore";
 import type { JointTopology } from "@/shared/store/useJointStore";
@@ -55,6 +56,19 @@ const buildJointTopologySnapshot = (
       ];
     }),
   );
+
+const clampInitialJointValue = (
+  jointName: string,
+  value: number,
+  robot: URDFRobot,
+  jointLimits?: JointLimits,
+): number => {
+  const type = robot.joints?.[jointName]?.jointType;
+  if (!jointLimits || !Number.isFinite(value) || (type !== "revolute" && type !== "prismatic")) return value;
+  const { lower, upper } = getJointLimits(jointLimits, jointName);
+  if (lower > upper || (!Number.isFinite(lower) && !Number.isFinite(upper))) return value;
+  return clampNumber(value, lower, upper);
+};
 
 export const useRobotJointSync = ({
   robot,
@@ -122,8 +136,17 @@ export const useRobotJointSync = ({
         initialJointAngles[jointName] = typeof scalarValue === "number" ? scalarValue : 0;
       }
     });
+    controllableJointNames.forEach((jointName) => {
+      initialJointAngles[jointName] = clampInitialJointValue(
+        jointName, initialJointAngles[jointName], robot, jointLimits
+      );
+    });
     const restored = onRobotJointsLoaded?.(controllableJointNames, initialJointAngles);
-    if (restored) Object.assign(initialJointAngles, restored);
+    if (restored) {
+      Object.entries(restored).forEach(([jointName, value]) => {
+        initialJointAngles[jointName] = clampInitialJointValue(jointName, value, robot, jointLimits);
+      });
+    }
     initialPoseRef.current = { ...initialJointAngles };
     targetJointValuesRef.current = { ...initialJointAngles };
     animatedJointValuesRef.current = { ...initialJointAngles };

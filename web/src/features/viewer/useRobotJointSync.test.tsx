@@ -131,4 +131,74 @@ describe("useRobotJointSync", () => {
       root.unmount();
     });
   });
+
+  it.each([
+    {
+      label: "clamps zero startup values to the one-sided limits",
+      restoredPose: undefined,
+      expectedPose: { go2_calf_joint: -0.83776, positive_slide_joint: 0.1 },
+    },
+    {
+      label: "preserves valid restored values",
+      restoredPose: { go2_calf_joint: -1.2, positive_slide_joint: 0.4 },
+      expectedPose: { go2_calf_joint: -1.2, positive_slide_joint: 0.4 },
+    },
+    {
+      label: "clamps out-of-range restored values to the one-sided limits",
+      restoredPose: { go2_calf_joint: 0, positive_slide_joint: -0.4 },
+      expectedPose: { go2_calf_joint: -0.83776, positive_slide_joint: 0.1 },
+    },
+  ])("uses default robot pose policy and $label", async ({ restoredPose, expectedPose }) => {
+    const calf = "go2_calf_joint";
+    const slide = "positive_slide_joint";
+    const robot = createRobot({ [calf]: 0, [slide]: 0 });
+    robot.joints[slide].jointType = "prismatic";
+    const startupPose = { [calf]: -0.83776, [slide]: 0.1 };
+    const jointLimits = {
+      [calf]: { type: "revolute", lower: -2.7, upper: -0.83776 },
+      [slide]: { type: "prismatic", lower: 0.1, upper: 0.6 },
+    };
+    const setStoreJointValues = vi.fn();
+    const setAvailableJointsStore = vi.fn();
+    let callbackInitialPose: Record<string, number> | undefined;
+    const onRobotJointsLoaded = vi.fn((_names: string[], initial: Record<string, number>) => {
+      callbackInitialPose = { ...initial };
+      return restoredPose;
+    });
+    const animationController = createAnimationControllerMock();
+    const Harness = () => {
+      useRobotJointSync({
+        robot,
+        jointValues: { [calf]: 0, [slide]: 0 },
+        storeJointValues: { [calf]: 0, [slide]: 0 },
+        setStoreJointValues,
+        setAvailableJointsStore,
+        onRobotJointsLoaded,
+        isDraggingJoint: false,
+        isIkHandleDragging: false,
+        isIkTrajectoryApplying: false,
+        isPlaying: false,
+        animationController,
+        jointLimits,
+      });
+      return null;
+    };
+
+    const root = createRoot(document.createElement("div"));
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+    });
+
+    expect(onRobotJointsLoaded).toHaveBeenCalledOnce();
+    expect(onRobotJointsLoaded.mock.calls[0][0]).toEqual([calf, slide]);
+    expect(callbackInitialPose).toEqual(startupPose);
+    expect(robot.setJointValues).toHaveBeenCalledWith(expectedPose);
+    expect(setStoreJointValues).toHaveBeenCalledWith(expectedPose);
+    expect(useJointStore.getState().initialJointValues).toEqual(expectedPose);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
