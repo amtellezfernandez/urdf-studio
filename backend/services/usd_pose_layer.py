@@ -12,6 +12,7 @@ def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None
     identity = Gf.Matrix4d(1)
     incoming = {}
     found = set()
+    edited_pivots = {}
     result = Usd.Stage.CreateInMemory("pose.usda")
     # Stage metadata such as upAxis and defaultPrim is read from the root layer.
     for key in ("defaultPrim", "upAxis", "metersPerUnit", "timeCodesPerSecond", "framesPerSecond"):
@@ -26,13 +27,22 @@ def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None
         joint = UsdPhysics.Joint(prim)
         edit = edits.get(path)
         if edit is not None:
-            if not isinstance(edit, dict) or not set(edit) <= {"axis", "lowerLimit", "upperLimit"}:
+            if not isinstance(edit, dict) or not set(edit) <= {"axis", "pivot", "lowerLimit", "upperLimit"}:
                 raise ValueError(f"Invalid joint edit for {path}")
             revolute = prim.IsA(UsdPhysics.RevoluteJoint)
             if not revolute and not prim.IsA(UsdPhysics.PrismaticJoint):
                 raise ValueError(f"Unsupported joint edit for {path}")
             schema = UsdPhysics.RevoluteJoint if revolute else UsdPhysics.PrismaticJoint
             override = schema(result.OverridePrim(path))
+            if "pivot" in edit:
+                pivot = edit["pivot"]
+                if not isinstance(pivot, list) or len(pivot) != 3 or not all(
+                    type(v) in (float, int) and math.isfinite(v) and abs(v) <= 3.4028234e38 for v in pivot
+                ):
+                    raise ValueError(f"Invalid pivot for {path}")
+                position = Gf.Vec3f(*pivot)
+                override.CreateLocalPos0Attr().Set(position)
+                edited_pivots[path] = (override, Gf.Vec3d(position))
             if "axis" in edit:
                 axis = edit["axis"]
                 if axis not in ([1, 0, 0], [0, 1, 0], [0, 0, 1]):
@@ -48,7 +58,7 @@ def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None
         children = joint.GetBody1Rel().GetForwardedTargets()
         value = values.get(path, 0)
         if not children:
-            if value:
+            if value or path in edited_pivots:
                 raise ValueError(f"{path} has no child body")
             continue
         child = children[0]
@@ -72,7 +82,8 @@ def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None
             else:
                 motion.SetTranslate(axis * value)
             frame = Gf.Matrix4d(1).SetRotate(Gf.Quatd(joint.GetLocalRot0Attr().Get()))
-            frame.SetTranslateOnly(Gf.Vec3d(joint.GetLocalPos0Attr().Get()))
+            position = edited_pivots[path][1] if path in edited_pivots else Gf.Vec3d(joint.GetLocalPos0Attr().Get())
+            frame.SetTranslateOnly(position)
             if parent:
                 frame *= cache.GetLocalToWorldTransform(stage.GetPrimAtPath(parent))
             motion = frame.GetInverse() * motion * frame
@@ -90,6 +101,17 @@ def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None
             parent, motion = incoming[path]
             deltas[path] = motion * delta(parent, visiting | {path})
         return deltas[path]
+
+    # The two anchors must coincide in the exported pose, including any ancestor motion.
+    for path, (override, position) in edited_pivots.items():
+        joint = UsdPhysics.Joint(stage.GetPrimAtPath(path))
+        child = joint.GetBody1Rel().GetForwardedTargets()[0]
+        parent = incoming[child][0]
+        if parent:
+            parent_world = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(parent)) * delta(parent, set())
+            position = parent_world.Transform(position)
+        child_world = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(child)) * delta(child, set())
+        override.CreateLocalPos1Attr().Set(Gf.Vec3f(child_world.GetInverse().Transform(position)))
 
     for path in incoming:
         body = stage.GetPrimAtPath(path)

@@ -1143,7 +1143,7 @@ function applyUsdJointValues(joints) {
         new Matrix4().makeRotationFromQuaternion(new Quaternion(...joint.localRotation))
       );
     }
-    const pivot = new Vector3(...(joint.localPosition || [0, 0, 0])).applyMatrix4(body0Frame);
+    const pivot = new Vector3(...(joint.pivot || [0, 0, 0])).applyMatrix4(body0Frame);
     const axisOrigin = new Vector3(0, 0, 0).applyMatrix4(jointFrame);
     const axisPoint = new Vector3(...joint.axis).applyMatrix4(jointFrame);
     const axis = axisPoint.sub(axisOrigin).normalize();

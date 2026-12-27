@@ -61,7 +61,7 @@ export function collectUsdStructure(stage) {
       item.body1Path = body1 ? String(body1) : null;
       if (item.body0Path) referencedBodyPaths.add(item.body0Path);
       if (item.body1Path) referencedBodyPaths.add(item.body1Path);
-      item.localPosition = localPos0
+      if (revolute || prismatic) item.pivot = localPos0
         ? [Number(localPos0[0] ?? 0), Number(localPos0[1] ?? 0), Number(localPos0[2] ?? 0)]
         : [0, 0, 0];
       if (localRot0) {

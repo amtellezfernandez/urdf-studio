@@ -91,6 +91,15 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
     return edited ? error(saved.shoulder, edited.shoulder) : 0;
   }, { message: "The shoulder control must move the rendered link" }).toBeGreaterThan(0.01);
 
+  const pivot = page.getByLabel("Pivot X", { exact: true });
+  const newPivot = Number(await pivot.inputValue()) + 0.05;
+  const beforePivot = edited;
+  await pivot.fill(String(newPivot));
+  await pivot.press("Enter");
+  await expect.poll(async () => {
+    edited = await frame.evaluate(readPose);
+    return error(beforePivot.shoulder, edited.shoulder);
+  }, { message: "Changing the pivot must move the rotated shoulder" }).toBeGreaterThan(0.001);
   assert.ok(error(saved.elbow, edited.elbow) > 0.01, "Elbow stayed behind the moving shoulder");
   const bendError = error(relativeElbow(saved), relativeElbow(edited));
   assert.ok(bendError < tolerance, `Elbow shifted relative to shoulder by ${bendError}`);
@@ -118,6 +127,8 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
     const pose = await recoveredFrame.evaluate(readPose);
     return pose ? error(latest.elbow, pose.elbow) : Infinity;
   }, { timeout: 45000 }).toBeLessThan(tolerance);
+  await page.getByText("joint_2", { exact: true }).first().click();
+  await expect.poll(async () => Number(await pivot.inputValue())).toBeCloseTo(newPivot, 6);
   await workspaceAction(page, "Revert");
   const revertedViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
   const revertedFrame = await revertedViewer.contentFrame();
@@ -136,6 +147,8 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   const { page: reopenedPage, frame: reopenedFrame, pose: reopened } = await openPackage(browser, second);
   await reopenedPage.getByText("joint_2", { exact: true }).first().click();
   await expect(reopenedPage.getByRole("combobox", { name: "Joint axis" })).toHaveText(newAxis);
+  const reopenedPivot = reopenedPage.getByLabel("Pivot X", { exact: true });
+  await expect.poll(async () => Number(await reopenedPivot.inputValue())).toBeCloseTo(newPivot, 6);
   const reopenedSlider = reopenedPage.getByRole("slider", { name: "Move joint_2" });
   assert.ok(Math.abs(Number(await reopenedSlider.getAttribute("aria-valuemin")) + 1.2) < 1e-6);
   assert.ok(Math.abs(Number(await reopenedSlider.getAttribute("aria-valuemax")) - 1.3) < 1e-6);
@@ -146,6 +159,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   }
   const canvas = reopenedFrame.locator("canvas");
   const shoulder = await reopenedFrame.evaluate(() => window.usdStructure.joints.find(item => item.name === "joint_2"));
+  assert.ok(Math.abs(shoulder.pivot[0] - newPivot) < 1e-6);
   const parentFrame = await reopenedFrame.evaluate(async path => {
     const { Matrix4 } = await import("three");
     const body = window.usdStage.GetPrimAtPath(path);
@@ -161,6 +175,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   }, shoulder.body0Path);
   const worldAxis = new Vector3(...shoulder.axis).applyQuaternion(new Quaternion(...shoulder.localRotation))
     .transformDirection(new Matrix4().fromArray(parentFrame));
+  const worldPivot = new Vector3(...shoulder.pivot).applyMatrix4(new Matrix4().fromArray(parentFrame));
   const point = await canvas.evaluate(async (element, body) => {
     const { Box3, Vector3, Raycaster, Vector2 } = await import("three");
     const meshes = [];
@@ -190,6 +205,8 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
     const moved = await reopenedFrame.evaluate(readPose);
     const delta = new Matrix4().fromArray(moved.shoulder).multiply(new Matrix4().fromArray(reopened.shoulder).invert());
     const rotation = new Matrix4().makeRotationAxis(worldAxis, limit);
+    assert.ok(worldPivot.clone().applyMatrix4(delta).distanceTo(worldPivot) < tolerance,
+      "The reopened shoulder must rotate around the edited pivot");
     assert.ok(error(delta.elements.slice(0, 12), rotation.elements.slice(0, 12)) < tolerance,
       `Axis ${worldAxis.toArray()} at ${limit}, actual rotation ${delta.elements.slice(0, 12)}`);
     assert.ok(error(relativeElbow(moved), relativeElbow(reopened)) < tolerance);

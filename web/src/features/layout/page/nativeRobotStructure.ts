@@ -13,7 +13,6 @@ export type NativeRobotStructureItem = {
   upperLimit?: number;
   body0Path?: string | null;
   body1Path?: string | null;
-  localPosition?: [number, number, number];
   localRotation?: [number, number, number, number];
 };
 
