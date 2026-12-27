@@ -96,6 +96,15 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
   await checkStep("Control+z", viewport);
   if (!dragViewport) return;
 
+  // Branch from the recovered viewport pose while the slider edit is still redoable.
+  await recover(viewport);
+  await dragViewport(true);
+  const branched = { value: await angle(), pose: await readPose() };
+  expect(branched.value).not.toBe(viewport.value);
+  expect(branched.value).not.toBe(changed.value);
+  expect(branched.pose).not.toEqual(viewport.pose);
+  await checkStep("Control+y", branched);
+  await checkStep("Control+z", viewport);
   await checkStep("Control+z", original);
   const replacement = await dragSlider(original, 0.08);
   expect(replacement.value).not.toBe(viewport.value);

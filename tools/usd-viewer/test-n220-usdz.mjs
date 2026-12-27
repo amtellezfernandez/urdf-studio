@@ -161,7 +161,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
     assert.ok(delta < tolerance, `${joint} world transform changed by ${delta} after reopen`);
     t.diagnostic(`${joint} maximum world-transform error: ${delta}`);
   }
-  const canvas = reopenedFrame.locator("canvas");
+  const canvas = reopenedPage.frameLocator('iframe[src*="usd-viewer"]').locator("canvas");
   const shoulder = await reopenedFrame.evaluate(() => window.usdStructure.joints.find(item => item.name === "joint_2"));
   assert.ok(Math.abs(shoulder.pivot[0] - newPivot) < 1e-6);
   const parentFrame = await reopenedFrame.evaluate(async path => {
@@ -180,7 +180,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   const worldAxis = new Vector3(...shoulder.axis).applyQuaternion(new Quaternion(...shoulder.localRotation))
     .transformDirection(new Matrix4().fromArray(parentFrame));
   const worldPivot = new Vector3(...shoulder.pivot).applyMatrix4(new Matrix4().fromArray(parentFrame));
-  const point = await canvas.evaluate(async (element, body) => {
+  const shoulderPoint = () => canvas.evaluate(async (element, body) => {
     const { Box3, Vector3, Raycaster, Vector2 } = await import("three");
     const meshes = [];
     window.usdRoot.traverseVisible(mesh => { if (mesh.isMesh) meshes.push(mesh); });
@@ -199,18 +199,21 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
       }
     }
   }, shoulder.body1Path);
-  assert.ok(point);
-  const box = await canvas.boundingBox();
   const currentPose = async () => {
     const viewer = await reopenedPage.locator('iframe[src*="usd-viewer"]').elementHandle();
     const frame = await viewer.contentFrame();
     return frame.evaluate(readPose);
   };
-  await checkDragHistory(reopenedPage, reopenedSlider, currentPose, async () => {
+  await checkDragHistory(reopenedPage, reopenedSlider, currentPose, async (replacement) => {
+    const point = await shoulderPoint();
+    assert.ok(point);
+    const box = await canvas.boundingBox();
     await reopenedPage.mouse.move(box.x + point.x, box.y + point.y);
-    for (const [direction, limit] of [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]]) {
+    const targets = [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]];
+    if (replacement) targets.pop();
+    for (const [direction, limit] of targets) {
       await checkViewportDrag(reopenedPage, reopenedSlider, box, point, direction, limit);
-      const moved = await reopenedFrame.evaluate(readPose);
+      const moved = await currentPose();
       const delta = new Matrix4().fromArray(moved.shoulder).multiply(new Matrix4().fromArray(reopened.shoulder).invert());
       const rotation = new Matrix4().makeRotationAxis(worldAxis, limit);
       assert.ok(worldPivot.clone().applyMatrix4(delta).distanceTo(worldPivot) < tolerance,

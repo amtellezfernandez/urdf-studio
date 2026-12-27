@@ -173,9 +173,11 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await workspaceAction(page, "Save");
   await recover(saved);
   await checkMotionLimits(page);
-  const recoveredPoint = await shoulderPoint();
-  expect(recoveredPoint).toBeDefined();
-  await checkDragHistory(page, slider, pose, () => drag(recoveredPoint, saved.shoulder, -1));
+  await checkDragHistory(page, slider, pose, async () => {
+    const recoveredPoint = await shoulderPoint();
+    expect(recoveredPoint).toBeDefined();
+    await drag(recoveredPoint, (await pose()).shoulder, -1);
+  });
   const updated = await pose();
   expect(updated.shoulder).toBeLessThan(saved.shoulder);
   expect(updated.shoulder).toBeGreaterThan(0);
