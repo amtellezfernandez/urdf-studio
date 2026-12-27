@@ -54,29 +54,43 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
   const before = await angle();
   const viewport = { value: before, pose: await readPose() };
   if (dragViewport) expect(before).not.toBe(original.value);
-  const box = await slider.boundingBox();
-  const lower = Number(await slider.getAttribute("aria-valuemin"));
-  const upper = Number(await slider.getAttribute("aria-valuemax"));
-  const x = box.x + box.width * (before - lower) / (upper - lower);
-  const y = box.y + box.height / 2;
-  const direction = before > (lower + upper) / 2 ? -1 : 1;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + direction * box.width * 0.15, y, { steps: 5 });
-  await expect.poll(async () => Math.abs(await angle() - before)).toBeGreaterThan(0.05);
-  await page.mouse.up();
-  const after = await angle();
-  await expect.poll(readPose).not.toEqual(viewport.pose);
-  const changed = { value: after, pose: await readPose() };
+  const dragSlider = async (start, fraction) => {
+    const box = await slider.boundingBox();
+    const lower = Number(await slider.getAttribute("aria-valuemin"));
+    const upper = Number(await slider.getAttribute("aria-valuemax"));
+    const x = box.x + box.width * (start.value - lower) / (upper - lower);
+    const y = box.y + box.height / 2;
+    const direction = start.value > (lower + upper) / 2 ? -1 : 1;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + direction * box.width * fraction, y, { steps: 5 });
+    await expect.poll(async () => Math.abs(await angle() - start.value)).toBeGreaterThan(0.05);
+    await page.mouse.up();
+    const after = await angle();
+    await expect.poll(readPose).not.toEqual(start.pose);
+    return { value: after, pose: await readPose() };
+  };
+  const changed = await dragSlider(viewport, 0.15);
   const steps = [
     ["Control+z", viewport],
     ...(dragViewport ? [["Control+z", original], ["Control+y", viewport]] : []),
     ["Control+Shift+z", changed],
     ["Control+z", viewport],
   ];
-  for (const [shortcut, { value, pose }] of steps) {
+  const checkStep = async (shortcut, { value, pose }) => {
     await page.keyboard.press(shortcut);
     await expect.poll(angle).toBeCloseTo(value, 6);
     await expect.poll(readPose, { timeout: 15000 }).toEqual(pose);
-  }
+  };
+  for (const step of steps) await checkStep(...step);
+  if (!dragViewport) return;
+
+  await checkStep("Control+z", original);
+  const replacement = await dragSlider(original, 0.08);
+  expect(replacement.value).not.toBe(viewport.value);
+  await checkStep("Control+y", replacement);
+  await checkStep("Control+Shift+z", replacement);
+  await checkStep("Control+z", original);
+  await checkStep("Control+y", replacement);
+  await checkStep("Control+y", replacement);
 }
