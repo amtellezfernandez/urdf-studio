@@ -29,8 +29,8 @@ export function JointValueRow({
   const clampValue = (next: number) => clampJointValue(next, clampLower ?? -Infinity, clampUpper ?? Infinity);
   return (
     <BlenderPropertyRow label={linear ? "Pos" : "Angle"} labelWidth="w-12">
-      <div className="flex min-w-0 items-center gap-1">
-        <div className="flex-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1">
+        <div className="min-w-0 flex-[1_1_56px]">
           <CustomSlider
             key={jointName}
             label={`Move ${jointName}`}
@@ -47,38 +47,40 @@ export function JointValueRow({
             jointType={currentType}
           />
         </div>
-        <span className="text-[9px] text-muted-foreground">{unit}</span>
-        <NumberInput
-          key={`${jointName}:${unit}`}
-          value={angleUnit === "deg" ? value * RAD_TO_DEG : value}
-          onValueChange={(nextDisplayValue) => {
-            if (isFixedJoint) return;
-            const radValue = angleUnit === "deg" ? nextDisplayValue * DEG_TO_RAD : nextDisplayValue;
-            const clampedValue = clampValue(radValue);
-            onValueChange(clampedValue);
-          }}
-          step={displayStep}
-          precision={linear ? 4 : 3}
-          aria-label={`${jointName} ${linear ? "position" : "angle"} (${unit})`}
-          inputMode="decimal"
-          min={
-            Number.isFinite(clampLower)
-              ? angleUnit === "deg"
-                ? (clampLower as number) * RAD_TO_DEG
-                : (clampLower as number)
-              : undefined
-          }
-          max={
-            Number.isFinite(clampUpper)
-              ? angleUnit === "deg"
-                ? (clampUpper as number) * RAD_TO_DEG
-                : (clampUpper as number)
-              : undefined
-          }
-          compact
-          className="w-16"
-          disabled={isFixedJoint}
-        />
+        <div className="ml-auto flex items-center gap-1">
+          <span className="text-[9px] text-muted-foreground">{unit}</span>
+          <NumberInput
+            key={`${jointName}:${unit}`}
+            value={angleUnit === "deg" ? value * RAD_TO_DEG : value}
+            onValueChange={(nextDisplayValue) => {
+              if (isFixedJoint) return;
+              const radValue = angleUnit === "deg" ? nextDisplayValue * DEG_TO_RAD : nextDisplayValue;
+              const clampedValue = clampValue(radValue);
+              onValueChange(clampedValue);
+            }}
+            step={displayStep}
+            precision={linear ? 4 : 3}
+            aria-label={`${jointName} ${linear ? "position" : "angle"} (${unit})`}
+            inputMode="decimal"
+            min={
+              Number.isFinite(clampLower)
+                ? angleUnit === "deg"
+                  ? (clampLower as number) * RAD_TO_DEG
+                  : (clampLower as number)
+                : undefined
+            }
+            max={
+              Number.isFinite(clampUpper)
+                ? angleUnit === "deg"
+                  ? (clampUpper as number) * RAD_TO_DEG
+                  : (clampUpper as number)
+                : undefined
+            }
+            compact
+            className="w-16"
+            disabled={isFixedJoint}
+          />
+        </div>
       </div>
     </BlenderPropertyRow>
   );

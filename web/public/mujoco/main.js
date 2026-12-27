@@ -305,6 +305,7 @@ function describeModel(model) {
       parentPath: body.parentPath, body1Path: body.path, group: "Joints", typeName: "Joint",
       jointType: type === 3 ? "revolute" : "prismatic",
       axis: Array.from(model.jnt_axis.slice(id * 3, id * 3 + 3)),
+      pivot: Array.from(model.jnt_pos.slice(id * 3, id * 3 + 3)),
     };
     const accessor = model.jnt(id);
     const limited = accessor.limited;
@@ -352,6 +353,7 @@ window.addEventListener("message", async (event) => {
             if (!edit) continue;
             const id = Number(joint.path.split("/")[1]);
             if (edit.axis) model.jnt_axis.set(edit.axis, id * 3);
+            if (edit.pivot) model.jnt_pos.set(edit.pivot, id * 3);
             if (edit.lowerLimit !== undefined) {
               model.jnt_range.set([edit.lowerLimit, edit.upperLimit], id * 2);
               const accessor = model.jnt(id);

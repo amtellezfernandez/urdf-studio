@@ -85,7 +85,7 @@ export const SidebarWorldSection = ({
         <div className="mt-1">
           <div
             className="overflow-y-auto pr-1 minimal-scrollbar"
-            style={{ height: panelHeight }}
+            style={{ height: totalWorldItems ? panelHeight : "auto" }}
           >
             <WorldPanel
               robot={robot}
@@ -94,11 +94,13 @@ export const SidebarWorldSection = ({
               setSelectedLink={setSelectedLink}
             />
           </div>
-          <div
-            className="mt-1 h-1.5 cursor-row-resize rounded-sm bg-border/35 transition-colors hover:bg-border/60"
-            title="Drag to resize world panel"
-            onPointerDown={handleResizeStart}
-          />
+          {totalWorldItems > 0 && (
+            <div
+              className="mt-1 h-1.5 cursor-row-resize rounded-sm bg-border/35 transition-colors hover:bg-border/60"
+              title="Drag to resize world panel"
+              onPointerDown={handleResizeStart}
+            />
+          )}
         </div>
       ) : totalWorldItems === 0 ? (
         <div className="mt-0.5 text-[9px] text-muted-foreground/70">No world items.</div>

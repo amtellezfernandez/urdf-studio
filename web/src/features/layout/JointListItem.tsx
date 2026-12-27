@@ -29,6 +29,7 @@ interface JointListItemProps {
   groupLabel?: string | null;
   effortLimit?: number | null;
   compact?: boolean;
+  showMotionMetrics?: boolean;
 }
 
 const JointListItemBase = ({
@@ -50,6 +51,7 @@ const JointListItemBase = ({
   groupLabel = null,
   effortLimit = null,
   compact = false,
+  showMotionMetrics = true,
 }: JointListItemProps) => {
   const linear = jointInfo?.type === "prismatic";
   const storeJointValue = useJointStore(
@@ -176,8 +178,8 @@ const JointListItemBase = ({
         </span>
       <div
         className={cn(
-          "grid shrink-0 grid-cols-3 gap-[2px] text-right leading-none",
-          metricGridWidthClassName
+          "grid shrink-0 gap-[2px] text-right leading-none",
+          showMotionMetrics ? ["grid-cols-3", metricGridWidthClassName] : "min-w-10"
         )}
       >
         <span
@@ -213,20 +215,24 @@ const JointListItemBase = ({
           <span className={metricLabelClassName}>{linear ? "Pos" : "Angle"}</span>
           {angleDisplay}
         </span>
-        <span
-          className={cn("blender-number min-w-0 text-muted-foreground", metricValueClassName)}
-          title={`Velocity ${velocityDisplay}`}
-        >
-          <span className={metricLabelClassName}>Vel</span>
-          {velocityDisplay}
-        </span>
-        <span
-          className={cn("blender-number min-w-0 text-muted-foreground", metricValueClassName)}
-          title={`Tau ${effortDisplay}`}
-        >
-          <span className={metricLabelClassName}>Tau</span>
-          {effortDisplay}
-        </span>
+        {showMotionMetrics && (
+          <>
+            <span
+              className={cn("blender-number min-w-0 text-muted-foreground", metricValueClassName)}
+              title={`Velocity ${velocityDisplay}`}
+            >
+              <span className={metricLabelClassName}>Vel</span>
+              {velocityDisplay}
+            </span>
+            <span
+              className={cn("blender-number min-w-0 text-muted-foreground", metricValueClassName)}
+              title={`Tau ${effortDisplay}`}
+            >
+              <span className={metricLabelClassName}>Tau</span>
+              {effortDisplay}
+            </span>
+          </>
+        )}
       </div>
       </div>
     </div>

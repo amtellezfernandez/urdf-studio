@@ -198,11 +198,15 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
     await input.fill(value);
     await input.press("Enter");
   }
+  const pivot = page.getByLabel("Pivot X", { exact: true });
+  const newPivot = Number(await pivot.inputValue()) + 0.02;
+  await pivot.fill(String(newPivot));
+  await pivot.press("Enter");
   const settings = () => canvas.evaluate(() => {
     const { model } = window.viewer;
-    return { axis: Array.from(model.jnt_axis.slice(0, 3)), limits: Array.from(model.jnt_range.slice(0, 2)) };
+    return { pivot: model.jnt_pos[0], axis: Array.from(model.jnt_axis.slice(0, 3)), limits: Array.from(model.jnt_range.slice(0, 2)) };
   });
-  const expected = { axis: newAxis === "X-axis" ? [1, 0, 0] : [0, 1, 0], limits: [-1.2, 1.3] };
+  const expected = { pivot: newPivot, axis: newAxis === "X-axis" ? [1, 0, 0] : [0, 1, 0], limits: [-1.2, 1.3] };
   await expect.poll(settings).toEqual(expected);
   const download = page.waitForEvent("download");
   await workspaceAction(page, "Export XML");

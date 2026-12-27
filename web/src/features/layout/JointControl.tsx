@@ -690,8 +690,8 @@ export const JointControl = ({
               labelWidth="w-12"
             >
               <div className="space-y-0.5">
-                <div className="grid min-w-0 grid-cols-2 gap-1">
-                  <div className="flex min-w-0 items-center gap-1">
+                <div className="flex min-w-0 flex-wrap gap-1">
+                  <div className="flex min-w-0 flex-[1_1_92px] items-center gap-1">
                     <span className="text-[8px] text-muted-foreground">Min</span>
                     <NumberInput
                       aria-label="Lower joint limit"
@@ -736,7 +736,7 @@ export const JointControl = ({
                       className="w-full"
                     />
                   </div>
-                  <div className="flex min-w-0 items-center gap-1">
+                  <div className="flex min-w-0 flex-[1_1_92px] items-center gap-1">
                     <span className="text-[8px] text-muted-foreground">Max</span>
                     <NumberInput
                       aria-label="Upper joint limit"

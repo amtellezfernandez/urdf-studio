@@ -8,6 +8,7 @@ export type NativeRobotStructureItem = {
   typeName: string;
   jointType?: "revolute" | "prismatic" | "fixed";
   axis?: [number, number, number];
+  pivot?: [number, number, number];
   lowerLimit?: number;
   upperLimit?: number;
   body0Path?: string | null;
@@ -22,7 +23,7 @@ export type NativeRobotStructure = {
   hierarchy: NativeRobotStructureItem[];
 };
 
-export type JointEdit = Pick<NativeRobotStructureItem, "axis" | "lowerLimit" | "upperLimit">;
+export type JointEdit = Pick<NativeRobotStructureItem, "axis" | "pivot" | "lowerLimit" | "upperLimit">;
 
 type NativeRobotStructureState = {
   structure: NativeRobotStructure | null;
@@ -50,6 +51,7 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
   editJoint: (path, edit) => set(state => {
     const joint = state.structure?.joints.find(item => item.path === path);
     if (!joint || !state.structure || joint.jointType === "fixed") return state;
+    if (edit.pivot && (!joint.pivot || edit.pivot.length !== 3 || !edit.pivot.every(Number.isFinite))) return state;
     const updated = { ...joint, ...edit };
     const { lowerLimit, upperLimit, axis } = updated;
     if (!axis || axis.length !== 3 || !axis.every(Number.isFinite) || Math.hypot(...axis) < 1e-6) return state;
