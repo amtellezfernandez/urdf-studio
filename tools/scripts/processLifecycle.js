@@ -59,14 +59,22 @@ function readProcessCwd(pid, procDir = '/proc') {
   }
 }
 
-function readProcessGroupId(pid, procDir = '/proc') {
+const OWNER = "URDF_STUDIO_LAUNCHER=";
+
+export function managedProcessEnv(env) {
+  const launcher = readProcessStat(process.pid, "/proc");
+  return launcher?.started ? { ...env, URDF_STUDIO_LAUNCHER: `${process.pid}:${launcher.started}` } : env;
+}
+
+function readProcessStat(pid, procDir) {
   try {
     const stat = readFileSync(`${procDir}/${pid}/stat`, 'utf8');
     const commandEnd = stat.lastIndexOf(')');
     if (commandEnd < 0) return null;
     const fields = stat.slice(commandEnd + 2).trim().split(/\s+/);
     const processGroupId = Number(fields[2]);
-    return Number.isInteger(processGroupId) && processGroupId > 0 ? processGroupId : null;
+    return Number.isSafeInteger(processGroupId) && processGroupId > 0
+      ? { processGroupId, started: fields[19], state: fields[0] } : null;
   } catch {
     return null;
   }
@@ -89,14 +97,13 @@ function isSameOrNestedPath(candidatePath, rootDir) {
   return normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(`${normalizedRoot}/`);
 }
 
-function isUrdfStudioDevCommand(argv) {
-  const joined = argv.join(' ');
-  return (
-    joined.includes('tools/scripts/run.js') ||
-    joined.includes('config/vite.config.ts') ||
-    (joined.includes('uvicorn') && joined.includes('backend.server:app')) ||
-    (joined.includes('cargo') && joined.includes('ikd/Cargo.toml'))
-  );
+function isOrphaned(owner, procDir) {
+  const match = /^(\d+):(\d+)$/.exec(owner);
+  if (!match) return false;
+  const pid = Number(match[1]);
+  const launcher = readProcessStat(pid, procDir);
+  if (launcher) return launcher.state === "Z" || launcher.started !== match[2];
+  return !listProcessIds(procDir).includes(pid);
 }
 
 export function findStaleUrdfStudioProcessGroups({
@@ -105,31 +112,31 @@ export function findStaleUrdfStudioProcessGroups({
   procDir = '/proc',
   rootDir,
 } = {}) {
-  if (!rootDir || platform === 'win32') {
-    return [];
-  }
-
-  const currentProcessGroupId = readProcessGroupId(currentPid, procDir);
-  const processGroups = new Map();
+  if (!rootDir || platform !== 'linux') return [];
+  const currentGroup = readProcessStat(currentPid, procDir)?.processGroupId;
+  const groups = new Map();
   for (const pid of listProcessIds(procDir)) {
-    if (pid === currentPid) continue;
-
-    const argv = readNullSeparatedFile(`${procDir}/${pid}/cmdline`);
-    if (argv.length === 0 || !isUrdfStudioDevCommand(argv)) continue;
-    if (!isSameOrNestedPath(readProcessCwd(pid, procDir), rootDir)) continue;
-
-    const processGroupId = readProcessGroupId(pid, procDir);
-    if (!processGroupId || processGroupId === currentProcessGroupId) continue;
-    if (!processGroups.has(processGroupId)) {
-      processGroups.set(processGroupId, []);
-    }
-    processGroups.get(processGroupId).push({ pid, command: argv.join(' ') });
+    const stat = readProcessStat(pid, procDir);
+    if (!stat || stat.processGroupId === currentGroup || pid === currentPid) continue;
+    const { processGroupId } = stat;
+    const members = groups.get(processGroupId) ?? [];
+    members.push(pid);
+    groups.set(processGroupId, members);
   }
 
-  return Array.from(processGroups.entries()).map(([processGroupId, processes]) => ({
-    processGroupId,
-    processes,
-  }));
+  // A command line cannot distinguish an orphan from a separately started dev server.
+  // Only detached groups owned by a dead launcher qualify, and every member must agree.
+  const stale = [];
+  for (const [processGroupId, members] of groups) {
+    if (!members.includes(processGroupId) || !isSameOrNestedPath(readProcessCwd(processGroupId, procDir), rootDir)) continue;
+    const marker = readNullSeparatedFile(`${procDir}/${processGroupId}/environ`).find(entry => entry.startsWith(OWNER));
+    if (!marker || !isOrphaned(marker.slice(OWNER.length), procDir)) continue;
+    if (!members.every(pid => readNullSeparatedFile(`${procDir}/${pid}/environ`).includes(marker))) continue;
+    stale.push({ processGroupId, processes: members.map(pid => ({
+      pid, command: readNullSeparatedFile(`${procDir}/${pid}/cmdline`).join(' '),
+    })) });
+  }
+  return stale;
 }
 
 export function terminateStaleUrdfStudioProcessGroups({

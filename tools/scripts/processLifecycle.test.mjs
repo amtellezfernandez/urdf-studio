@@ -95,11 +95,13 @@ test('terminateManagedProcess treats already-exited POSIX process groups as stop
   assert.equal(didTerminate, false);
 });
 
-function writeProcEntry(procDir, pid, { argv, cwd, processGroupId }) {
+function writeProcEntry(procDir, pid, { argv, cwd, processGroupId, owner, started = 99 }) {
   const pidDir = join(procDir, String(pid));
   mkdirSync(pidDir, { recursive: true });
   writeFileSync(join(pidDir, 'cmdline'), `${argv.join('\0')}\0`);
-  writeFileSync(join(pidDir, 'stat'), `${pid} (${argv[0]}) S 1 ${processGroupId} 0 0 0`);
+  const fields = ["S", 1, processGroupId, ...Array(16).fill(0), started];
+  writeFileSync(join(pidDir, 'stat'), `${pid} (${argv[0]}) ${fields.join(" ")}`);
+  if (owner) writeFileSync(join(pidDir, 'environ'), `URDF_STUDIO_LAUNCHER=${owner}\0`);
   symlinkSync(cwd, join(pidDir, 'cwd'));
 }
 
@@ -111,24 +113,43 @@ test('stale URDF Studio cleanup only targets matching process groups in this che
   mkdirSync(otherRootDir, { recursive: true });
   mkdirSync(procDir, { recursive: true });
   writeProcEntry(procDir, 100, {
-    argv: ['node', 'tools/scripts/run.js'],
+    argv: ['npm', 'run', 'preview'],
     cwd: rootDir,
     processGroupId: 100,
+    owner: "77:99",
   });
   writeProcEntry(procDir, 101, {
     argv: ['node', './node_modules/.bin/vite', '--config', 'config/vite.config.ts'],
     cwd: rootDir,
     processGroupId: 100,
+    owner: "77:99",
   });
   writeProcEntry(procDir, 200, {
     argv: ['node', 'tools/scripts/run.js'],
     cwd: otherRootDir,
     processGroupId: 200,
+    owner: "77:99",
   });
   writeProcEntry(procDir, 300, {
     argv: ['python3', '-m', 'http.server'],
     cwd: rootDir,
     processGroupId: 300,
+  });
+
+  writeProcEntry(procDir, 400, {
+    argv: ["node", "tools/scripts/run.js"], cwd: rootDir, processGroupId: 400,
+  });
+  writeProcEntry(procDir, 401, {
+    argv: ["node", "vite", "--config", "config/vite.config.ts"], cwd: rootDir, processGroupId: 401, owner: "400:99",
+  });
+  writeProcEntry(procDir, 500, {
+    argv: ["node", "vite", "--config", "config/vite.config.ts"], cwd: rootDir, processGroupId: 500,
+  });
+  writeProcEntry(procDir, 600, {
+    argv: ["npm", "run", "dev"], cwd: rootDir, processGroupId: 600, owner: "77:99",
+  });
+  writeProcEntry(procDir, 601, {
+    argv: ["node", "other.js"], cwd: rootDir, processGroupId: 600,
   });
 
   const staleGroups = findStaleUrdfStudioProcessGroups({

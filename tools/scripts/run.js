@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { delimiter, dirname, join } from 'path';
 import { spawn } from 'child_process';
+import { ensurePreviewBuild } from './previewBuild.mjs';
 import readline from 'readline';
 import { runtimeConfig as baseRuntimeConfig } from '../../config/runtime.js';
 import { resolveBackendGitHubToken } from './githubAuth.js';
@@ -44,6 +45,7 @@ import {
 import { PYTHON_ENV_DIRNAME } from './setupParams.js';
 import {
   buildManagedSpawnOptions,
+  managedProcessEnv,
   terminateManagedProcess,
   terminateStaleUrdfStudioProcessGroups,
 } from './processLifecycle.js';
@@ -423,7 +425,7 @@ async function main() {
   });
   
   // Set environment variables if tokens exist
-  const env = applyRuntimeEnvOverrides(process.env, runtimeConfig);
+  const env = managedProcessEnv(applyRuntimeEnvOverrides(process.env, runtimeConfig));
   const rosUrdfdomCandidates = [
     '/opt/ros/jazzy/lib/x86_64-linux-gnu',
     '/opt/ros/rolling/lib/x86_64-linux-gnu',
@@ -452,17 +454,19 @@ async function main() {
   if (!verbose) {
     env.URDF_STUDIO_PREVIEW = "1";
     env.VITE_API_BASE_URL = "/api";
-    log("  Building Studio…", colors.gray);
-    const build = spawnNpm(["run", "build"], { cwd: rootDir, env, stdio: "pipe" });
-    let output = "";
-    const collect = data => { output = (output + data).slice(-12000); };
-    build.stdout.on("data", collect);
-    build.stderr.on("data", collect);
-    await new Promise((resolve, reject) => {
-      build.once("error", reject);
-      build.once("close", code => {
-        if (code === 0) resolve();
-        else reject(new Error(`Studio build failed (${code})\n${output}`));
+    await ensurePreviewBuild(rootDir, env, async () => {
+      log("  Building Studio…", colors.gray);
+      const build = spawnNpm(["run", "build"], { cwd: rootDir, env, stdio: "pipe" });
+      let output = "";
+      const collect = data => { output = (output + data).slice(-12000); };
+      build.stdout.on("data", collect);
+      build.stderr.on("data", collect);
+      await new Promise((resolve, reject) => {
+        build.once("error", reject);
+        build.once("close", code => {
+          if (code === 0) resolve();
+          else reject(new Error(`Studio build failed (${code})\n${output}`));
+        });
       });
     });
   }
