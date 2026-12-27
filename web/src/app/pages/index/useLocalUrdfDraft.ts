@@ -57,12 +57,13 @@ export function useLocalUrdfDraft({
 
   useEffect(() => {
     if (!enabled) return;
+    const recoveredDraftId = recovering.current ? draftId.current : undefined;
     if (!recovering.current) {
       checkpoint.current = convertedCheckpoint;
       if (!converted) useJointStore.setState({ dragHistory: undefined });
     }
     recovering.current = false;
-    const id = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const id = recoveredDraftId ?? crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
     draftId.current = id;
     // Keep rapid joint updates independent of the much larger mesh snapshot.
     return useJointStore.subscribe((state, previous) => {
@@ -149,6 +150,7 @@ export function useLocalUrdfDraft({
         if (typeof pose.selectedJoint === "string") joint = pose.selectedJoint;
       }
     } catch { /* The full draft includes the pose at the last snapshot. */ }
+    draftId.current = draft.draftId;
     recovering.current = true;
     checkpoint.current = draft.checkpoint;
     loadUrdfText(content, { filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments });

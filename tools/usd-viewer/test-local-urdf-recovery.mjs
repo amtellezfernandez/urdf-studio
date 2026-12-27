@@ -101,7 +101,7 @@ async function reloadDraft(page, vertices, expected) {
   return recovered;
 }
 
-test("a folder URDF recovers its edits, mesh and joint pose across two reloads", async t => {
+test("a folder URDF recovers edits, mesh, pose and drag history across reloads", async t => {
   const folder = await mkdtemp(join(tmpdir(), "local-urdf-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await mkdir(join(folder, "meshes"));
@@ -160,19 +160,14 @@ endsolid plate`);
   await rm(folder, { recursive: true });
   const recovered = await reloadDraft(page, vertices, moved);
   await page.getByText("shoulder", { exact: true }).first().click();
-  await checkDragHistory(page, page.getByRole("slider", { name: "Move shoulder" }), async () => {
-    const current = await pose(page);
-    return current.rendered.map(value => Math.round(value * 1000));
-  });
   const slider = page.getByRole("slider", { name: "Move shoulder" });
-  const shifted = Number(await slider.getAttribute("aria-valuenow"));
-  await page.reload();
-  await expect(slider).toBeVisible({ timeout: 30000 });
-  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(shifted, 6);
-  await page.keyboard.press("Control+z");
-  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(0.45, 6);
-  await page.keyboard.press("Control+y");
-  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(shifted, 6);
+  const readShoulderPose = async () => {
+    const current = await pose(page);
+    if (!current) return null;
+    const settled = await settledPose(page, current.shoulder, current.elbow);
+    return settled.rendered.map(value => Math.round(value * 1000));
+  };
+  await checkDragHistory(page, slider, readShoulderPose);
   await moveJoint(page, "shoulder", 1.1);
   const updated = await settledPose(page, 1.1, -0.7);
   assertFrame(updated.elbowFrame, recovered.elbowFrame, "Elbow relative to the arm");
