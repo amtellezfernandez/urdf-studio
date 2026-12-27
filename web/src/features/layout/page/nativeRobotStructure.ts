@@ -37,7 +37,7 @@ type NativeRobotStructureState = {
   editJoint: (path: string, edit: JointEdit) => void;
   dragHistory?: JointDragHistory;
   setDragHistory: (dragHistory: JointDragHistory) => void;
-  setStructure: (structure: NativeRobotStructure | null, dragHistory?: JointDragHistory) => void;
+  setStructure: (structure: NativeRobotStructure | null) => void;
   selectPath: (path: string | null) => void;
   togglePathVisibility: (path: string) => void;
   setJointValue: (path: string, value: number) => void;
@@ -73,11 +73,11 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
     };
   }),
   setDragHistory: (dragHistory) => set({ dragHistory }),
-  setStructure: (structure, dragHistory) => {
+  setStructure: (structure) => {
     const initialJointValues = Object.fromEntries(
       (structure?.joints ?? []).map((joint) => [joint.path, 0])
     );
-    set({ structure, dragHistory, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
+    set({ structure, dragHistory: undefined, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
   },
   selectPath: (path) => set({ selectedPath: path }),
   togglePathVisibility: (path) =>

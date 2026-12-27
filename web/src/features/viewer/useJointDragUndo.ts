@@ -41,10 +41,16 @@ export function useJointDragUndo(
   const publish = useCallback(() => {
     persist?.({ entries: [...history.current], cursor: cursor.current });
   }, [persist]);
-  useEffect(() => {
+  const restoreSavedHistory = useCallback(() => {
     const restored = restoreHistory(saved);
     history.current = restored.entries;
     cursor.current = restored.cursor;
+    publish();
+  }, [saved, publish]);
+
+  useEffect(() => {
+    history.current = [];
+    cursor.current = 0;
     if (!source) return;
     return store.subscribe((state, previous) => {
       if (!applying.current && state.jointValues !== previous.jointValues && cursor.current < history.current.length) {
@@ -52,7 +58,7 @@ export function useJointDragUndo(
         publish();
       }
     });
-  }, [source, store, saved, publish]);
+  }, [source, store, publish]);
 
   const record = useCallback((joint: string, before: number, after: number) => {
     if (!Number.isFinite(before) || !Number.isFinite(after) || before === after) return;
@@ -97,5 +103,5 @@ export function useJointDragUndo(
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [source, apply]);
-  return { record, apply };
+  return { record, apply, restoreSavedHistory };
 }

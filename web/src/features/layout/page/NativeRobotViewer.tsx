@@ -45,7 +45,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
   const jointEdits = useNativeRobotStructureStore(state => state.jointEdits);
   const viewerValues = useRef<Record<string, number> | null>(null);
-  const { record, apply } = useJointDragUndo(source, useNativeRobotStructureStore, (path, target, expected) => {
+  const { record, apply, restoreSavedHistory } = useJointDragUndo(source, useNativeRobotStructureStore, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
     const joint = state.structure?.joints.find(item => item.path === path);
     if (!joint || state.jointValues[path] !== expected ||
@@ -105,7 +105,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
       }
       if (event.data?.type === "USD_STRUCTURE" || event.data?.type === "MJCF_STRUCTURE") {
         const structure = event.data.structure as NativeRobotStructure;
-        setStructure(structure, source.dragHistory);
+        setStructure(structure);
         if (source.jointValues) setJointValues(source.jointValues);
         for (const [path, edit] of Object.entries(source.jointEdits ?? {})) {
           useNativeRobotStructureStore.getState().editJoint(path, edit);
@@ -113,6 +113,8 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         if (source.selectedPath && structure.joints.some(joint => joint.path === source.selectedPath)) {
           useNativeRobotStructureStore.getState().selectPath(source.selectedPath);
         }
+        // Applying the recovered pose must finish before Redo becomes available.
+        restoreSavedHistory();
       }
       if (event.data?.type === "SCENE_LOADED" || event.data?.type === "USD_LOADED") {
         setLoaded(true);
@@ -122,7 +124,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, source.dragHistory, record, apply]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, restoreSavedHistory, record, apply]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;
