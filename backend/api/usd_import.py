@@ -98,13 +98,13 @@ async def convert_uploaded_robot(
         return await _convert_source(primary, root)
 
 
-def _export_pose(primary: Path, root: Path, values: dict[str, float], output: str):
+def _export_pose(primary: Path, root: Path, values: dict[str, float], output: str, edits: dict | None = None):
     if output == "layer":
-        return export_pose_layer(primary, values)
+        return export_pose_layer(primary, values, edits)
     directory = Path(tempfile.mkdtemp(prefix="urdf-studio-pose-export-"))
     try:
         package = directory / "pose.usdz"
-        write_pose_package(primary, root, values, package)
+        write_pose_package(primary, root, values, package, edits)
         return FileResponse(
             package, media_type="model/vnd.usdz+zip", filename=f"{primary.stem}-posed.usdz",
             background=BackgroundTask(shutil.rmtree, directory, ignore_errors=True),
@@ -119,15 +119,17 @@ async def save_pose_layer(
     output: Literal["layer", "usdz"] = "layer",
     primary_path: str = Form(...),
     joint_values: str = Form(...),
+    joint_edits: str = Form("{}"),
     files: list[UploadFile] = File(...),
     _access: None = Depends(require_simulator_operator_access_async),
 ) -> Any:
     async with uploaded_usd_package(primary_path, files) as (primary, root):
         try:
             values = json.loads(joint_values)
-            if not isinstance(values, dict):
+            edits = json.loads(joint_edits)
+            if not isinstance(values, dict) or not isinstance(edits, dict):
                 raise ValueError("Expected joint values keyed by prim path")
-            return await run_in_threadpool(_export_pose, primary, root, values, output)
+            return await run_in_threadpool(_export_pose, primary, root, values, output, edits)
         except (RuntimeError, ValueError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -274,7 +276,7 @@ async def convert_imported_robot(import_id: str, _access: None = Depends(require
 
 @router.post("/imports/{import_id}/pose-layer", response_class=PlainTextResponse)
 async def save_imported_pose_layer(
-    import_id: str, values: dict[str, float],
+    import_id: str, values: dict[str, Any],
     output: Literal["layer", "usdz"] = "layer",
     _access: None = Depends(require_simulator_operator_access_async),
 ) -> Any:
@@ -282,7 +284,11 @@ async def save_imported_pose_layer(
     if record is None:
         raise HTTPException(status_code=404, detail="Reopen the USD source before exporting its pose.")
     try:
-        return await run_in_threadpool(_export_pose, record.source_path, record.root / "source", values, output)
+        edits = values.get("joint_edits", {})
+        positions = values.get("joint_values", values)
+        if not isinstance(edits, dict) or not isinstance(positions, dict):
+            raise ValueError("Invalid joint data")
+        return await run_in_threadpool(_export_pose, record.source_path, record.root / "source", positions, output, edits)
     except (RuntimeError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

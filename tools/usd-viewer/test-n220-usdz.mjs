@@ -70,6 +70,17 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
   await expect(slider).toHaveCount(0);
   await page.getByText("joint_2", { exact: true }).first().click();
+  const axis = page.getByRole("combobox", { name: "Joint axis" });
+  const newAxis = (await axis.innerText()).trim() === "X-axis" ? "Y-axis" : "X-axis";
+  await axis.click();
+  await page.getByRole("option", { name: newAxis, exact: true }).click();
+  for (const [label, value] of [["Lower joint limit", "-1.2"], ["Upper joint limit", "1.3"]]) {
+    const input = page.getByLabel(label);
+    await input.fill(value);
+    await input.press("Enter");
+  }
+  await expect(slider).toHaveAttribute("aria-valuemin", "-1.2");
+  await expect(slider).toHaveAttribute("aria-valuemax", "1.3");
   await slider.focus();
   await slider.press("PageDown");
 
@@ -109,7 +120,12 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await packageFile.saveAs(join(second, "second.usdz"));
   await page.close();
 
-  const { pose: reopened } = await openPackage(browser, second);
+  const { page: reopenedPage, pose: reopened } = await openPackage(browser, second);
+  await reopenedPage.getByText("joint_2", { exact: true }).first().click();
+  await expect(reopenedPage.getByRole("combobox", { name: "Joint axis" })).toHaveText(newAxis);
+  const reopenedSlider = reopenedPage.getByRole("slider", { name: "Move joint_2" });
+  assert.ok(Math.abs(Number(await reopenedSlider.getAttribute("aria-valuemin")) + 1.2) < 1e-6);
+  assert.ok(Math.abs(Number(await reopenedSlider.getAttribute("aria-valuemax")) - 1.3) < 1e-6);
   for (const joint of ["shoulder", "elbow"]) {
     const delta = error(edited[joint], reopened[joint]);
     assert.ok(delta < tolerance, `${joint} world transform changed by ${delta} after reopen`);

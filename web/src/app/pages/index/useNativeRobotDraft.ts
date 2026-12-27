@@ -25,6 +25,7 @@ type StoredNativeDraft = {
   url?: string;
   files: Array<{ path: string; blob: Blob }>;
   jointValues?: Record<string, number>;
+  jointEdits?: NativeRobotSource["jointEdits"];
   draftId?: string;
   savedAt: string;
 };
@@ -48,6 +49,7 @@ const writeDraft = async (source: NativeRobotSource, draftId: string): Promise<v
     url: source.url,
     files,
     jointValues: source.jointValues,
+    jointEdits: source.jointEdits,
     draftId,
     savedAt: new Date().toISOString(),
   };
@@ -60,6 +62,7 @@ const toSource = (draft: StoredNativeDraft): NativeRobotSource => ({
   label: draft.label,
   url: draft.url,
   jointValues: draft.jointValues,
+  jointEdits: draft.jointEdits,
   files: draft.files.map(({ path, blob }) => {
     const file = new File([blob], path.split("/").pop() || "asset", { type: blob.type });
     Object.defineProperty(file, "webkitRelativePath", { value: path });
@@ -105,10 +108,10 @@ export const useNativeRobotDraft = ({
     const { format } = nativeRobotSource;
     void writeDraft(nativeRobotSource, draftId).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
     return useNativeRobotStructureStore.subscribe((state, previous) => {
-      if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath)) return;
+      if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath && state.jointEdits === previous.jointEdits)) return;
       try {
         localStorage.setItem(NATIVE_DRAFT_STORAGE.poseKey, JSON.stringify({
-          draftId, values: state.jointValues, selectedPath: state.selectedPath,
+          draftId, values: state.jointValues, selectedPath: state.selectedPath, jointEdits: state.jointEdits,
         }));
       } catch {
         toast.error(`Browser storage could not save the ${format} pose.`);
@@ -138,6 +141,7 @@ export const useNativeRobotDraft = ({
       if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId) {
         source.jointValues = pose.values;
         source.selectedPath = pose.selectedPath;
+        source.jointEdits = pose.jointEdits;
       }
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
     setNativeRobotSource(source);

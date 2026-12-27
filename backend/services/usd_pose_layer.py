@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 
-def export_pose_layer(source: Path, values: dict[str, float]) -> str:
+def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None = None) -> str:
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
     stage = Usd.Stage.Open(str(source))
@@ -12,12 +12,38 @@ def export_pose_layer(source: Path, values: dict[str, float]) -> str:
     identity = Gf.Matrix4d(1)
     incoming = {}
     found = set()
+    result = Usd.Stage.CreateInMemory("pose.usda")
+    # Stage metadata such as upAxis and defaultPrim is read from the root layer.
+    for key in ("defaultPrim", "upAxis", "metersPerUnit", "timeCodesPerSecond", "framesPerSecond"):
+        if stage.HasAuthoredMetadata(key):
+            result.SetMetadata(key, stage.GetMetadata(key))
+    edits = edits or {}
     for prim in stage.Traverse():
         if not prim.IsA(UsdPhysics.Joint):
             continue
         path = str(prim.GetPath())
         found.add(path)
         joint = UsdPhysics.Joint(prim)
+        edit = edits.get(path)
+        if edit is not None:
+            if not isinstance(edit, dict) or not set(edit) <= {"axis", "lowerLimit", "upperLimit"}:
+                raise ValueError(f"Invalid joint edit for {path}")
+            revolute = prim.IsA(UsdPhysics.RevoluteJoint)
+            if not revolute and not prim.IsA(UsdPhysics.PrismaticJoint):
+                raise ValueError(f"Unsupported joint edit for {path}")
+            schema = UsdPhysics.RevoluteJoint if revolute else UsdPhysics.PrismaticJoint
+            override = schema(result.OverridePrim(path))
+            if "axis" in edit:
+                axis = edit["axis"]
+                if axis not in ([1, 0, 0], [0, 1, 0], [0, 0, 1]):
+                    raise ValueError(f"USD requires an X, Y or Z axis for {path}")
+                override.CreateAxisAttr().Set("XYZ"[axis.index(1)])
+            if "lowerLimit" in edit or "upperLimit" in edit:
+                lower, upper = edit.get("lowerLimit"), edit.get("upperLimit")
+                if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (lower, upper)) or lower >= upper:
+                    raise ValueError(f"Invalid limits for {path}")
+                override.CreateLowerLimitAttr().Set(math.degrees(lower) if revolute else lower)
+                override.CreateUpperLimitAttr().Set(math.degrees(upper) if revolute else upper)
         parents = joint.GetBody0Rel().GetForwardedTargets()
         children = joint.GetBody1Rel().GetForwardedTargets()
         value = values.get(path, 0)
@@ -39,7 +65,8 @@ def export_pose_layer(source: Path, values: dict[str, float]) -> str:
                 api = UsdPhysics.PrismaticJoint(prim)
             else:
                 raise ValueError(f"Unsupported motion for {path}")
-            axis = Gf.Vec3d.Axis("XYZ".index(api.GetAxisAttr().Get()))
+            token = "XYZ"[edit["axis"].index(1)] if edit and "axis" in edit else api.GetAxisAttr().Get()
+            axis = Gf.Vec3d.Axis("XYZ".index(token))
             if prim.IsA(UsdPhysics.RevoluteJoint):
                 motion.SetRotate(Gf.Rotation(axis, math.degrees(value)))
             else:
@@ -50,7 +77,7 @@ def export_pose_layer(source: Path, values: dict[str, float]) -> str:
                 frame *= cache.GetLocalToWorldTransform(stage.GetPrimAtPath(parent))
             motion = frame.GetInverse() * motion * frame
         incoming[child] = (parent, motion)
-    if values.keys() - found:
+    if (values.keys() | edits.keys()) - found:
         raise ValueError("Pose contains joints outside this stage")
 
     deltas = {}
@@ -64,11 +91,6 @@ def export_pose_layer(source: Path, values: dict[str, float]) -> str:
             deltas[path] = motion * delta(parent, visiting | {path})
         return deltas[path]
 
-    result = Usd.Stage.CreateInMemory("pose.usda")
-    # Stage metadata such as upAxis and defaultPrim is read from the root layer.
-    for key in ("defaultPrim", "upAxis", "metersPerUnit", "timeCodesPerSecond", "framesPerSecond"):
-        if stage.HasAuthoredMetadata(key):
-            result.SetMetadata(key, stage.GetMetadata(key))
     for path in incoming:
         body = stage.GetPrimAtPath(path)
         if not body:
@@ -96,7 +118,7 @@ def export_pose_layer(source: Path, values: dict[str, float]) -> str:
     return layer.ExportToString()
 
 
-def write_pose_package(source: Path, source_root: Path, values: dict[str, float], output: Path) -> None:
+def write_pose_package(source: Path, source_root: Path, values: dict[str, float], output: Path, edits: dict | None = None) -> None:
     """Keep package-relative asset paths intact and put the pose first in the USDZ."""
     from pxr import Ar, Sdf, UsdUtils
 
@@ -116,7 +138,7 @@ def write_pose_package(source: Path, source_root: Path, values: dict[str, float]
     paths.update(p for p in source_root.rglob("LICENSE*") if p.is_file() and p.resolve().is_relative_to(source_root))
 
     pose = Sdf.Layer.CreateAnonymous("pose.usda")
-    pose.ImportFromString(export_pose_layer(source, values))
+    pose.ImportFromString(export_pose_layer(source, values, edits))
     pose.subLayerPaths = ["./assets/" + source.relative_to(source_root).as_posix()]
     pose_path = output.with_suffix(".usda")
     pose.Export(str(pose_path))

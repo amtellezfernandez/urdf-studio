@@ -354,6 +354,7 @@ function describeModel(model) {
       path: `joint/${id}`, name: !model.names[model.name_jntadr[id]] ? `joint_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT.value, id),
       parentPath: body.parentPath, body1Path: body.path, group: "Joints", typeName: "Joint",
       jointType: type === 3 ? "revolute" : "prismatic",
+      axis: Array.from(model.jnt_axis.slice(id * 3, id * 3 + 3)),
     };
     const accessor = model.jnt(id);
     const limited = accessor.limited;
@@ -378,8 +379,41 @@ window.addEventListener("message", async (event) => {
       case "STUDIO_VIEWPORT":
         configureStudioViewport(viewer.scene, viewer.controls, event.data, true);
         break;
+      case "MJCF_SAVE_XML": {
+        if (!viewer.structure) break;
+        const path = "/studio-edited.xml";
+        if (!mujoco.mj_saveLastXML(path, viewer.model)) throw new Error("Could not save MJCF");
+        const xml = mujoco.FS.readFile(path);
+        mujoco.FS.unlink(path);
+        const link = document.createElement("a");
+        link.download = viewer.sourceName;
+        link.href = URL.createObjectURL(new Blob([xml], { type: "application/xml" }));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        break;
+      }
       case "MJCF_SET_JOINT_VALUES": {
         if (!viewer.structure) break;
+        if (event.data.edits && viewer.edits !== JSON.stringify(event.data.edits)) {
+          const { model, state } = viewer;
+          const qpos = state.qpos.slice();
+          for (const joint of viewer.structure.joints) {
+            const edit = event.data.edits[joint.path];
+            if (!edit) continue;
+            const id = Number(joint.path.split("/")[1]);
+            if (edit.axis) model.jnt_axis.set(edit.axis, id * 3);
+            if (edit.lowerLimit !== undefined) {
+              model.jnt_range.set([edit.lowerLimit, edit.upperLimit], id * 2);
+              const accessor = model.jnt(id);
+              accessor.limited = true;
+              accessor.delete();
+            }
+            Object.assign(joint, edit);
+          }
+          mujoco.mj_setConst(model, state);
+          state.qpos.set(qpos);
+          viewer.edits = JSON.stringify(event.data.edits);
+        }
         for (const joint of viewer.structure.joints) {
           const value = event.data.values[joint.path];
           if (!Number.isFinite(value)) continue;
@@ -449,6 +483,8 @@ window.addEventListener("message", async (event) => {
         }
 
         viewer.structure = describeModel(viewer.model);
+        viewer.sourceName = normalizedRoot.split("/").pop();
+        viewer.edits = "{}";
         window.parent.postMessage({ type: "MJCF_STRUCTURE", structure: viewer.structure }, "*");
         window.parent.postMessage(
           { type: "SCENE_LOADED", sceneName: normalizedRoot },

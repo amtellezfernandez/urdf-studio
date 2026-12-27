@@ -6,8 +6,7 @@ import { SidebarWorldSection } from "@/features/layout/SidebarWorldSection";
 import { JointListItem } from "@/features/layout/JointListItem";
 import { SidebarEditorHeader, jointEditorTitle } from "@/features/layout/SidebarEditorHeader";
 import { JOINT_LIST_SIDEBAR_PARAMS } from "@/features/layout/jointListSidebarParams";
-import { JointValueRow } from "@/features/layout/JointValueRow";
-import { resolveJointValueRange } from "@/features/layout/jointValueRange";
+import { JointControl } from "@/features/layout/JointControl";
 import type { JointLimitInfo } from "@/shared/lib/urdfBrowser";
 import { useCameraStore } from "@/shared/store/useCameraStore";
 import { useObjectStore } from "@/features/objects";
@@ -70,7 +69,13 @@ export const NativeRobotSidebar = ({
     if (source.format !== "MJCF" || !selectedPath) return;
     setTab(selectedJoint ? "joints" : "links");
   }, [selectedJoint, selectedPath, source.format]);
+  const jointEdits = useNativeRobotStructureStore(state => state.jointEdits);
+  const editJoint = useNativeRobotStructureStore(state => state.editJoint);
   const selectedJointValue = selectedJoint ? jointValues[selectedJoint.path] ?? 0 : 0;
+  const saveXml = () => {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[title^="MJCF preview"]');
+    frame?.contentWindow?.postMessage({ type: "MJCF_SAVE_XML" }, window.location.origin);
+  };
   const handleDownloadPoseState = () => {
     const payload = {
       format: source.format,
@@ -80,6 +85,7 @@ export const NativeRobotSidebar = ({
         url: source.url ?? null,
       },
       jointValues,
+      jointEdits,
       savedAt: new Date().toISOString(),
       note: "Native USD preview pose state. The source USD remains unchanged.",
     };
@@ -101,12 +107,13 @@ export const NativeRobotSidebar = ({
       const name = source.primaryPath || decodeURIComponent(new URL(source.url!, location.href).pathname.split("/").pop()!);
       form.append("primary_path", name);
       form.append("joint_values", JSON.stringify(jointValues));
+      form.append("joint_edits", JSON.stringify(jointEdits));
       for (const file of source.files) form.append("files", file, file.webkitRelativePath || file.name);
       const imported = !source.files.length && source.url?.match(/\/usd\/imports\/([a-zA-Z0-9-]+)\/source\//);
       if (!source.files.length && !imported) throw new Error("Reopen the source package to export its pose.");
       const response = imported
         ? await fetch(`${API_BASE_URL}/usd/imports/${imported[1]}/pose-layer?output=${output}`, {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(jointValues),
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ joint_values: jointValues, joint_edits: jointEdits }),
           })
         : await fetch(`${API_BASE_URL}/usd/pose-layer?output=${output}`, { method: "POST", body: form });
       if (!response.ok) throw new Error((await response.json()).detail || "Could not export the USD pose.");
@@ -238,17 +245,28 @@ export const NativeRobotSidebar = ({
               <div className={JOINT_LIST_SIDEBAR_PARAMS.classNames.sidebarSection}>
                 <SidebarEditorHeader title={jointEditorTitle(selectedJoint.name)} onClose={() => selectPath(null)} />
                 <div className="px-3 py-2">
-                  <JointValueRow
+                  <JointControl
+                    key={selectedJoint.path}
                     jointName={selectedJoint.name}
-                    jointType={selectedJoint.jointType ?? "fixed"}
+                    jointInfo={jointInfo(selectedJoint)}
+                    jointAxis={selectedJoint.axis ? { xyz: selectedJoint.axis } : undefined}
                     angleUnit={angleUnit}
-                    value={selectedJointValue}
-                    range={resolveJointValueRange({
-                      jointName: selectedJoint.name,
-                      currentValue: selectedJointValue,
-                      jointInfo: jointInfo(selectedJoint),
-                    })}
+                    currentValue={selectedJointValue}
+                    alwaysExpanded
+                    hideValueDisplay
+                    cardinalAxesOnly={source.format === "USD"}
                     onValueChange={value => setJointValue(selectedJoint.path, value)}
+                    onAxisChange={(_, axis) => {
+                      const length = Math.hypot(...axis);
+                      if (length > 0) editJoint(selectedJoint.path, { axis: [axis[0] / length, axis[1] / length, axis[2] / length] });
+                    }}
+                    onLimitsChange={(lower, upper) => {
+                      if (lower == null || upper == null || lower >= upper) {
+                        toast.error("Enter a minimum below the maximum.");
+                        return;
+                      }
+                      editJoint(selectedJoint.path, { lowerLimit: lower, upperLimit: upper });
+                    }}
                   />
                   <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
                     <span className="truncate" title={selectedJoint.path}>
@@ -260,6 +278,11 @@ export const NativeRobotSidebar = ({
                   </div>
                 </div>
               </div>
+            )}
+            {source.format === "MJCF" && (
+              <button type="button" className="rounded border px-3 py-2 text-xs" disabled={!structure} onClick={saveXml}>
+                Save XML
+              </button>
             )}
             {source.format === "USD" ? (
               <div className="mb-2 flex flex-wrap gap-1">

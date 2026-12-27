@@ -81,7 +81,7 @@ export async function resolveMjcfDependencies(rootRel, readXml, hasAsset) {
 
         const tag = n.tagName.toLowerCase();
         const baseDir = dirForTag(tag);
-        const combined = baseDir ? `${baseDir}/${file}` : file;
+        const combined = baseDir ? `${baseDir.replace(/\/+$/, "")}/${file}` : file;
         const assetRel = joinRelative(relPath, combined);
         if (!hasAsset(assetRel, n)) {
           // Require assets to have been provided by caller

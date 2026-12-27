@@ -60,6 +60,7 @@ import { useJointValueInteraction } from "@/features/layout/jointValueInteractio
 import type { URDFRobot } from "urdf-loader";
 
 interface JointControlProps {
+  cardinalAxesOnly?: boolean;
   jointName: string;
   jointInfo?: JointLimitInfo;
   jointAxis?: JointAxisInfo;
@@ -173,6 +174,7 @@ const JointDynamicLimitField = ({
 };
 
 export const JointControl = ({
+  cardinalAxesOnly = false,
   jointName,
   jointInfo,
   jointAxis,
@@ -504,8 +506,8 @@ export const JointControl = ({
   const handleMouseLeave = useCallback((e: React.MouseEvent) => {
     // Only clear hover if mouse actually leaves the component
     // Don't clear if moving to a child element (like Select dropdown)
-    const relatedTarget = e.relatedTarget as Node | null;
-    if (relatedTarget && e.currentTarget.contains(relatedTarget)) {
+    const relatedTarget = e.relatedTarget;
+    if (relatedTarget instanceof Node && e.currentTarget.contains(relatedTarget)) {
       return; // Mouse moved to a child element, don't clear hover
     }
     onHover?.(null);
@@ -637,6 +639,7 @@ export const JointControl = ({
             onDragChange={currentValue === undefined ? setSliderDragging : undefined}
           />
 
+          {(onVelocityChange || onEffortChange || urdfContent) && (
           <BlenderPropertyRow label="Motion" labelWidth="w-12" className="items-start">
             <div className={JOINT_CONTROL_PARAMS.dynamicLimitField.gridClassName}>
               <JointDynamicLimitField
@@ -672,6 +675,7 @@ export const JointControl = ({
             </div>
           </BlenderPropertyRow>
 
+          )}
           {/* Limits for Revolute/Prismatic - Single line */}
           {needsLimits && (
             <BlenderPropertyRow
@@ -690,6 +694,7 @@ export const JointControl = ({
                   <div className="flex min-w-0 items-center gap-1">
                     <span className="text-[8px] text-muted-foreground">Min</span>
                     <NumberInput
+                      aria-label="Lower joint limit"
                       value={resolveJointLimitDisplayValue({
                         angleUnit,
                         fallbackLimit: jointInfo?.lower,
@@ -734,6 +739,7 @@ export const JointControl = ({
                   <div className="flex min-w-0 items-center gap-1">
                     <span className="text-[8px] text-muted-foreground">Max</span>
                     <NumberInput
+                      aria-label="Upper joint limit"
                       value={resolveJointLimitDisplayValue({
                         angleUnit,
                         fallbackLimit: jointInfo?.upper,
@@ -907,6 +913,7 @@ export const JointControl = ({
                 <div className="flex min-w-0 items-center gap-1">
                   <Select value={selectedPreset} onValueChange={handleAxisPresetChange}>
                     <SelectTrigger 
+                      aria-label="Joint axis"
                       className="h-5 flex-1 text-[9px]"
                       onClick={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
@@ -923,7 +930,7 @@ export const JointControl = ({
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent className="bg-popover border-border">
-                      {Object.entries(AXIS_PRESETS).map(([key, preset]) => (
+                      {Object.entries(AXIS_PRESETS).filter(([, preset]) => !cardinalAxesOnly || preset.axis.includes(1)).map(([key, preset]) => (
                         <SelectItem key={key} value={key} className="text-[9px]">
                           <div className="flex items-center gap-1.5">
                             {preset.icon}
@@ -931,7 +938,7 @@ export const JointControl = ({
                           </div>
                         </SelectItem>
                       ))}
-                      <SelectItem value="Custom" className="text-[9px]">Custom</SelectItem>
+                      {!cardinalAxesOnly && <SelectItem value="Custom" className="text-[9px]">Custom</SelectItem>}
                     </SelectContent>
                   </Select>
                   {onResetAxis && originalAxis && jointAxis && (
@@ -949,7 +956,7 @@ export const JointControl = ({
                   )}
                 </div>
               </BlenderPropertyRow>
-              {selectedPreset === "Custom" && (
+              {!cardinalAxesOnly && selectedPreset === "Custom" && (
                 <BlenderPropertyRow label="XYZ" labelWidth="w-12">
                   <div className="grid grid-cols-3 gap-1">
                     <NumberInput

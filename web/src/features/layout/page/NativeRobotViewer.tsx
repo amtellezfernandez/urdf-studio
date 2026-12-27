@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   useNativeRobotStructureStore,
   type NativeRobotStructure,
+  type JointEdit,
 } from "@/features/layout/page/nativeRobotStructure";
 
 export type NativeRobotFormat = "MJCF" | "USD";
@@ -16,6 +17,7 @@ export type NativeRobotSource = {
   label: string;
   jointValues?: Record<string, number>;
   selectedPath?: string | null;
+  jointEdits?: Record<string, JointEdit>;
   url?: string;
 };
 
@@ -39,6 +41,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const selectedPath = useNativeRobotStructureStore((state) => state.selectedPath);
   const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
   const jointValues = useNativeRobotStructureStore((state) => state.jointValues);
+  const jointEdits = useNativeRobotStructureStore(state => state.jointEdits);
   const viewerValues = useRef<Record<string, number> | null>(null);
   const { record, apply } = useJointDragUndo(source.format === "MJCF" ? source : null, useNativeRobotStructureStore, (path, target, expected) => {
     const state = useNativeRobotStructureStore.getState();
@@ -99,6 +102,9 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         const structure = event.data.structure as NativeRobotStructure;
         setStructure(structure);
         if (source.jointValues) setJointValues(source.jointValues);
+        for (const [path, edit] of Object.entries(source.jointEdits ?? {})) {
+          useNativeRobotStructureStore.getState().editJoint(path, edit);
+        }
         if (source.selectedPath && structure.joints.some(joint => joint.path === source.selectedPath)) {
           useNativeRobotStructureStore.getState().selectPath(source.selectedPath);
         }
@@ -111,7 +117,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, record, apply]);
+  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, record, apply]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;
@@ -141,8 +147,8 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     if (!ready || !frameRef.current?.contentWindow) return;
     // A delayed echo of a drag sample would rewind the pose in the iframe.
     if (source.format === "MJCF" && jointValues === viewerValues.current) return;
-    frameRef.current.contentWindow.postMessage({ type: `${source.format}_SET_JOINT_VALUES`, values: jointValues }, "*");
-  }, [jointValues, ready, source.format]);
+    frameRef.current.contentWindow.postMessage({ type: `${source.format}_SET_JOINT_VALUES`, values: jointValues, edits: jointEdits }, window.location.origin);
+  }, [jointValues, jointEdits, ready, source.format]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

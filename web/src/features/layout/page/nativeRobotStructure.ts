@@ -22,12 +22,16 @@ export type NativeRobotStructure = {
   hierarchy: NativeRobotStructureItem[];
 };
 
+export type JointEdit = Pick<NativeRobotStructureItem, "axis" | "lowerLimit" | "upperLimit">;
+
 type NativeRobotStructureState = {
   structure: NativeRobotStructure | null;
   selectedPath: string | null;
   hiddenPaths: Set<string>;
   jointValues: Record<string, number>;
   initialJointValues: Record<string, number>;
+  jointEdits: Record<string, JointEdit>;
+  editJoint: (path: string, edit: JointEdit) => void;
   setStructure: (structure: NativeRobotStructure | null) => void;
   selectPath: (path: string | null) => void;
   togglePathVisibility: (path: string) => void;
@@ -42,11 +46,30 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
   hiddenPaths: new Set<string>(),
   jointValues: {},
   initialJointValues: {},
+  jointEdits: {},
+  editJoint: (path, edit) => set(state => {
+    const joint = state.structure?.joints.find(item => item.path === path);
+    if (!joint || !state.structure || joint.jointType === "fixed") return state;
+    const updated = { ...joint, ...edit };
+    const { lowerLimit, upperLimit, axis } = updated;
+    if (!axis || axis.length !== 3 || !axis.every(Number.isFinite) || Math.hypot(...axis) < 1e-6) return state;
+    if (lowerLimit !== undefined || upperLimit !== undefined) {
+      if (lowerLimit === undefined || upperLimit === undefined || !Number.isFinite(lowerLimit) ||
+          !Number.isFinite(upperLimit) || lowerLimit >= upperLimit) return state;
+    }
+    const clamp = (value: number) => Math.min(upperLimit ?? Infinity, Math.max(lowerLimit ?? -Infinity, value));
+    return {
+      structure: { ...state.structure, joints: state.structure.joints.map(item => item === joint ? updated : item) },
+      jointEdits: { ...state.jointEdits, [path]: { ...state.jointEdits[path], ...edit } },
+      jointValues: { ...state.jointValues, [path]: clamp(state.jointValues[path] ?? 0) },
+      initialJointValues: { ...state.initialJointValues, [path]: clamp(state.initialJointValues[path] ?? 0) },
+    };
+  }),
   setStructure: (structure) => {
     const initialJointValues = Object.fromEntries(
       (structure?.joints ?? []).map((joint) => [joint.path, 0])
     );
-    set({ structure, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues });
+    set({ structure, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
   },
   selectPath: (path) => set({ selectedPath: path }),
   togglePathVisibility: (path) =>

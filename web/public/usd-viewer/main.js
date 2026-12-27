@@ -1173,6 +1173,10 @@ window.addEventListener("message", async (evt) => {
         applyUsdHiddenPaths(data.paths);
         break;
       case "USD_SET_JOINT_VALUES":
+        for (const joint of window.usdStructure?.joints ?? []) {
+          const edit = data.edits?.[joint.path];
+          if (edit) Object.assign(joint, edit);
+        }
         for (const [path, value] of Object.entries(data.values || {})) usdJointValues.set(path, Number(value));
         applyUsdJointValues(window.usdStructure?.joints);
         break;

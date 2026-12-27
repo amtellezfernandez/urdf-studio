@@ -1,6 +1,9 @@
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { test } from "node:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
@@ -180,6 +183,65 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await recover(updated);
   const editor = page.getByTitle("Joint Editor (left_shoulder_pitch_joint)");
   await expect(editor).toBeVisible();
+  const axis = page.getByRole("combobox", { name: "Joint axis" });
+  const newAxis = (await axis.innerText()).trim() === "X-axis" ? "Y-axis" : "X-axis";
+  await axis.click();
+  await page.getByRole("option", { name: newAxis, exact: true }).click();
+  for (const [label, value] of [["Lower joint limit", "-1.2"], ["Upper joint limit", "1.3"]]) {
+    const input = page.getByLabel(label);
+    await input.fill(value);
+    await input.press("Enter");
+  }
+  const settings = () => canvas.evaluate(() => {
+    const { model } = window.viewer;
+    return { axis: Array.from(model.jnt_axis.slice(0, 3)), limits: Array.from(model.jnt_range.slice(0, 2)) };
+  });
+  const expected = { axis: newAxis === "X-axis" ? [1, 0, 0] : [0, 1, 0], limits: [-1.2, 1.3] };
+  await expect.poll(settings).toEqual(expected);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save XML", exact: true }).click();
+  const xml = await download;
+  const folder = await mkdtemp(join(tmpdir(), "studio-g1-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const files = await page.evaluate(async () => {
+    const db = await new Promise(resolve => {
+      const request = indexedDB.open("urdfstudio-native-drafts");
+      request.onsuccess = () => resolve(request.result);
+    });
+    const draft = await new Promise(resolve => {
+      const request = db.transaction("latest").objectStore("latest").get("source");
+      request.onsuccess = () => resolve(request.result);
+    });
+    return draft.files.map(({ path }) => ({ path, primary: path === draft.primaryPath }));
+  });
+  for (const { path, primary } of files) {
+    const dest = join(folder, path);
+    await mkdir(dirname(dest), { recursive: true });
+    if (primary) {
+      await xml.saveAs(dest);
+    } else {
+      const encoded = await page.evaluate(async path => {
+        const { readDraft } = await import("/src/app/pages/index/robotDraftStorage.ts");
+        const draft = await readDraft("source");
+        const blob = draft.files.find(file => file.path === path).blob;
+        return new Promise(resolve => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result.split(",")[1]);
+          reader.readAsDataURL(blob);
+        });
+      }, path);
+      await writeFile(dest, Buffer.from(encoded, "base64"));
+    }
+  }
+  await page.reload();
+  await page.getByLabel("Select robot simulation files folder").setInputFiles(folder);
+  await page.getByRole("button", { name: "Load Setup" }).click();
+  await expect.poll(() => canvas.evaluate(() => window.rendered.size), { timeout: 60000 }).toBe(22);
+  await expect.poll(settings).toEqual(expected);
+  await shoulder.click();
+  await expect(axis).toHaveText(newAxis);
+  await expect(slider).toHaveAttribute("aria-valuemin", "-1.2");
+  await expect(slider).toHaveAttribute("aria-valuemax", "1.3");
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
   await expect(slider).toHaveCount(0);
 });
