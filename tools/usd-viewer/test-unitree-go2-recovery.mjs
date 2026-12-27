@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
+import { checkLimitedDrag } from "./workspace-actions.mjs";
 
 const joint = "FL_hip_joint";
+const calfJoints = ["FL_calf_joint", "FR_calf_joint", "RL_calf_joint", "RR_calf_joint"];
 const go2Joints = [
   "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
   "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
@@ -26,6 +28,7 @@ async function snapshot(page, names = [joint], includeMeshes = true) {
         if (node.isURDFRobot && jointNames.every(name => node.joints[name])) robot = node;
       });
       if (!robot) continue;
+      window.__go2Robot = robot;
       robot.updateMatrixWorld(true);
       const store = useJointStore.getState().jointValues;
       const joints = Object.fromEntries(jointNames.map(name => [name, {
@@ -59,6 +62,97 @@ async function snapshot(page, names = [joint], includeMeshes = true) {
     }
     return null;
   }, { jointNames: names, includeMeshes });
+}
+
+async function startCalfMonitor(page, bounds) {
+  await page.evaluate(async jointBounds => {
+    const { useJointStore } = await import("/src/shared/store/useJointStore.ts");
+    const robot = window.__go2Robot;
+    const monitor = {
+      samples: { store: 0, rendered: 0, slider: 0 },
+      changes: { store: 0, rendered: 0, slider: 0 }, violations: [],
+    };
+    const previous = { store: {}, rendered: {}, slider: {} };
+    const sample = (source, name, value) => {
+      monitor.samples[source]++;
+      if (previous[source][name] !== undefined && previous[source][name] !== value) monitor.changes[source]++;
+      previous[source][name] = value;
+      const { lower, upper } = jointBounds[name];
+      if (!Number.isFinite(value) || value < lower - 1e-8 || value > upper + 1e-8 || Math.abs(value) < 1e-8) {
+        monitor.violations.push({ source, name, value, lower, upper });
+      }
+    };
+    const names = Object.keys(jointBounds);
+    const unsubscribe = useJointStore.subscribe(state => {
+      for (const name of names) sample("store", name, state.jointValues[name]);
+    });
+    let raf;
+    const sampleRendered = () => {
+      for (const name of names) sample("rendered", name, robot.joints[name].angle);
+      for (const slider of document.querySelectorAll('[role="slider"]')) {
+        const label = slider.getAttribute("aria-label") ?? "";
+        const name = names.find(candidate => label === `Move ${candidate}`);
+        if (name) sample("slider", name, Number(slider.getAttribute("aria-valuenow")));
+      }
+      raf = requestAnimationFrame(sampleRendered);
+    };
+    sampleRendered();
+    window.__go2CalfMonitor = { monitor, stop: () => {
+      unsubscribe();
+      cancelAnimationFrame(raf);
+      delete window.__go2CalfMonitor;
+      delete window.__go2Robot;
+      return monitor;
+    } };
+  }, bounds);
+}
+
+async function assertCalfValues(page, expected, slider, activeName) {
+  await expect.poll(async () => {
+    const state = await snapshot(page, go2Joints, false);
+    if (!state) return Infinity;
+    return Math.max(...calfJoints.flatMap(name => [
+      Math.abs(state.joints[name].store - expected[name]),
+      Math.abs(state.joints[name].rendered - expected[name]),
+    ]));
+  }, { timeout: 30000 }).toBeLessThan(0.001);
+  const state = await snapshot(page, go2Joints, false);
+  for (const name of calfJoints) {
+    assert.ok(Math.abs(state.joints[name].store - expected[name]) < 0.001, `${name} store value is ${expected[name]}`);
+    assert.ok(Math.abs(state.joints[name].rendered - expected[name]) < 0.001, `${name} rendered value is ${expected[name]}`);
+  }
+  assert.equal(Number(await slider.getAttribute("aria-valuenow")), expected[activeName]);
+}
+
+async function openLegGroups(page) {
+  for (const group of ["Leg1", "Leg2", "Leg3", "Leg4"]) {
+    const toggle = page.getByRole("button", { name: group, exact: true });
+    if (await toggle.getAttribute("title") === "Expand joint section") await toggle.click();
+  }
+}
+
+async function dragCalfEndpoint(page, name, endpoint, prior, expected, velocity) {
+  const slider = page.getByRole("slider", { name: `Move ${name}`, exact: true });
+  await expect(slider).toBeVisible();
+  assert.equal(Number(await slider.getAttribute("aria-valuenow")), prior, `${name} starts at the expected prior angle`);
+  const lower = Number(await slider.getAttribute("aria-valuemin"));
+  const upper = Number(await slider.getAttribute("aria-valuemax"));
+  const box = await slider.boundingBox();
+  assert.ok(box?.width, `${name} slider has a nonzero width`);
+  const fraction = Math.min(1, Math.max(0, (prior - lower) / (upper - lower)));
+  const startX = box.x + box.width * fraction;
+  const endX = endpoint === lower ? box.x - 12 : box.x + box.width + 12;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(startX, y);
+  await checkLimitedDrag(page, slider, () => page.mouse.move(endX, y, { steps: 12 }), endpoint, velocity);
+  await page.mouse.up();
+  const atEndpoint = { ...expected, [name]: endpoint };
+  await assertCalfValues(page, atEndpoint, slider, name);
+  await page.keyboard.press("Control+z");
+  await assertCalfValues(page, expected, slider, name);
+  await page.keyboard.press("Control+y");
+  await assertCalfValues(page, atEndpoint, slider, name);
+  return atEndpoint;
 }
 
 test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores each robot's meshes", async t => {
@@ -118,9 +212,7 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
     assert.ok(targets[name] >= lower && targets[name] <= upper, `${name} target is within its robot limits`);
   }
 
-  for (const group of ["Leg1", "Leg2", "Leg3", "Leg4"]) {
-    await page.getByText(group, { exact: true }).first().click();
-  }
+  await openLegGroups(page);
   for (const name of go2Joints) {
     const jointText = page.getByText(name, { exact: true }).first();
     await expect(jointText).toBeVisible();
@@ -169,6 +261,32 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
   assert.deepEqual(recovered.meshes, original.meshes);
   assert.ok(recovered.frame.every((value, i) => Math.abs(value - edited.frame[i]) < 0.001));
   console.log("Recovered", go2Joints.length, "Go2 leg joints and meshes on", Object.keys(recovered.meshes).length, "links");
+
+  const dismissRecoveredIssues = page.getByRole("button", { name: "Dismiss load issues", exact: true });
+  if (await dismissRecoveredIssues.count()) await dismissRecoveredIssues.click();
+  await openLegGroups(page);
+  await snapshot(page, go2Joints, false);
+  await startCalfMonitor(page, Object.fromEntries(calfJoints.map(name => [name, recoveredJoints[name].limit])));
+  const expectedCalves = Object.fromEntries(calfJoints.map(name => [name, recoveredJoints[name].store]));
+  for (const name of calfJoints) {
+    const jointText = page.getByText(name, { exact: true }).first();
+    await jointText.scrollIntoViewIfNeeded();
+    await jointText.click();
+    const velocityField = page.getByLabel("Max joint velocity", { exact: true });
+    await expect(velocityField).toBeVisible();
+    const velocity = Number(await velocityField.inputValue());
+    assert.ok(Number.isFinite(velocity) && velocity > 0, `${name} has a positive joint velocity limit`);
+    const { lower, upper } = recoveredJoints[name].limit;
+    let expected = await dragCalfEndpoint(page, name, lower, expectedCalves[name], expectedCalves, velocity);
+    expected = await dragCalfEndpoint(page, name, upper, lower, expected, velocity);
+    Object.assign(expectedCalves, expected);
+  }
+  const calfMonitor = await page.evaluate(() => window.__go2CalfMonitor.stop());
+  assert.deepEqual(calfMonitor.violations, [], "no calf store, rendered or slider sample went out of bounds or through zero");
+  for (const source of ["store", "rendered", "slider"]) {
+    assert.ok(calfMonitor.samples[source] > 0 && calfMonitor.changes[source] > 0, `${source} monitor observed calf edits`);
+  }
+  console.log("Calf endpoint monitor", JSON.stringify(calfMonitor));
 
   await page.getByRole("link", { name: "Go to home page" }).click();
   const a1 = await importRobot(a1Path);
