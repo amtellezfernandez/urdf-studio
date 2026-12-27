@@ -8,10 +8,10 @@ import {
   type MouseEvent as ReactMouseEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import { clampJointValue } from "@/shared/lib/urdfBrowser";
 import { createJointDrag } from "../../../public/jointMotion.js";
 import { useJointStore } from "@/shared/store/useJointStore";
 import { DEG_TO_RAD } from "@/shared/lib/angleConversions";
-import { clampNumberToOptionalBounds, toFiniteNumberOrNull } from "@/shared/lib/numeric";
 import { lockDocumentBodyInteraction } from "@/features/layout/documentBodyInteractionLock";
 import {
   isJointResetShortcut,
@@ -62,14 +62,7 @@ interface ApplyJointValueOptions {
   snap?: boolean;
 }
 
-export const clampJointValue = (value: number, lower: number, upper: number): number => {
-  const finiteLower = toFiniteNumberOrNull(lower);
-  const finiteUpper = toFiniteNumberOrNull(upper);
-  return clampNumberToOptionalBounds(value, {
-    min: finiteLower ?? undefined,
-    max: finiteUpper ?? undefined,
-  });
-};
+export { clampJointValue };
 
 export const snapJointValue = (value: number, shouldSnap: boolean): number => {
   if (!shouldSnap) return value;

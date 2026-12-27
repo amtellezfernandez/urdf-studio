@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { URDFRobot } from "urdf-loader";
 import { resolveApproachArmResetTargetValues } from "@/features/viewer/approachArmReset";
-import { getJointLimits, type JointLimits } from "@/shared/lib/urdfBrowser";
-import { clampNumber } from "@/shared/lib/numeric";
+import { getJointLimits, resolveJointPose, type JointLimits, type JointPoseDefinition } from "@/shared/lib/urdfBrowser";
 import { applyJointValues } from "@/shared/lib/urdf-joints";
 import { useJointStore } from "@/shared/store/useJointStore";
 import type { JointTopology } from "@/shared/store/useJointStore";
@@ -57,19 +56,6 @@ const buildJointTopologySnapshot = (
     }),
   );
 
-const clampInitialJointValue = (
-  jointName: string,
-  value: number,
-  robot: URDFRobot,
-  jointLimits?: JointLimits,
-): number => {
-  const type = robot.joints?.[jointName]?.jointType;
-  if (!jointLimits || !Number.isFinite(value) || (type !== "revolute" && type !== "prismatic")) return value;
-  const { lower, upper } = getJointLimits(jointLimits, jointName);
-  if (lower > upper || (!Number.isFinite(lower) && !Number.isFinite(upper))) return value;
-  return clampNumber(value, lower, upper);
-};
-
 export const useRobotJointSync = ({
   robot,
   jointValues,
@@ -115,55 +101,74 @@ export const useRobotJointSync = ({
         !jointName.toLowerCase().includes("site")
       );
     });
-    const initialJointAngles: Record<string, number> = {};
-    controllableJointNames.forEach((jointName) => {
+    const poseJoints: JointPoseDefinition[] = controllableJointNames.map((jointName) => {
       const robotJoint = robot.joints?.[jointName];
+      const limits = getJointLimits(jointLimits ?? {}, jointName);
+      let initial = 0;
       if (robotJoint.jointType === "fixed") {
-        initialJointAngles[jointName] = 0;
+        initial = 0;
       } else if (initialPosePolicy === "limits-center") {
-        const limits = getJointLimits(jointLimits, jointName);
         if (Number.isFinite(limits.lower) && Number.isFinite(limits.upper)) {
-          initialJointAngles[jointName] = (limits.lower + limits.upper) / 2;
+          initial = (limits.lower + limits.upper) / 2;
         } else if (Number.isFinite(limits.lower)) {
-          initialJointAngles[jointName] = limits.lower;
+          initial = limits.lower;
         } else if (Number.isFinite(limits.upper)) {
-          initialJointAngles[jointName] = limits.upper;
+          initial = limits.upper;
         } else {
-          initialJointAngles[jointName] = 0;
+          initial = 0;
         }
       } else {
         const scalarValue = resolveJointScalarValue(robotJoint);
-        initialJointAngles[jointName] = typeof scalarValue === "number" ? scalarValue : 0;
+        initial = typeof scalarValue === "number" ? scalarValue : 0;
       }
+      const loadedJoint = robotJoint as typeof robotJoint & {
+        mimicJoint?: string | null;
+        multiplier?: number;
+        offset?: number;
+      };
+      const mimic = loadedJoint?.mimicJoint
+        ? {
+            joint: loadedJoint.mimicJoint,
+            ...(Number.isFinite(loadedJoint.multiplier) && { multiplier: loadedJoint.multiplier }),
+            ...(Number.isFinite(loadedJoint.offset) && { offset: loadedJoint.offset }),
+          }
+        : undefined;
+      return {
+        id: jointName,
+        type: (robotJoint?.jointType ?? "fixed") as JointPoseDefinition["type"],
+        lower: limits.lower,
+        upper: limits.upper,
+        initial,
+        ...(mimic && { mimic }),
+      };
     });
-    controllableJointNames.forEach((jointName) => {
-      initialJointAngles[jointName] = clampInitialJointValue(
-        jointName, initialJointAngles[jointName], robot, jointLimits
-      );
-    });
+    const initialJointAngles = resolveJointPose(poseJoints, {}, {});
     const restored = onRobotJointsLoaded?.(controllableJointNames, initialJointAngles);
-    if (restored) {
-      Object.entries(restored).forEach(([jointName, value]) => {
-        initialJointAngles[jointName] = clampInitialJointValue(jointName, value, robot, jointLimits);
-      });
-    }
-    initialPoseRef.current = { ...initialJointAngles };
-    targetJointValuesRef.current = { ...initialJointAngles };
-    animatedJointValuesRef.current = { ...initialJointAngles };
+    const resolvedInitialJointAngles = restored
+      ? resolveJointPose(poseJoints, restored, initialJointAngles)
+      : initialJointAngles;
+    initialPoseRef.current = { ...resolvedInitialJointAngles };
+    targetJointValuesRef.current = { ...resolvedInitialJointAngles };
+    animatedJointValuesRef.current = { ...resolvedInitialJointAngles };
     lastJointValuesPropRef.current = { ...latestJointValuesPropRef.current };
     deferredJointValuesRef.current = null;
     wasAnyDraggingRef.current = false;
-    applyJointValues(robot, initialJointAngles, { filter: false });
+    const driverJointValues = Object.fromEntries(
+      poseJoints
+        .filter((joint) => !joint.mimic)
+        .map((joint) => [joint.id, resolvedInitialJointAngles[joint.id]]),
+    );
+    applyJointValues(robot, driverJointValues, { filter: false });
     robot.updateMatrixWorld?.(true);
     animationController.clearManualJointChange();
     setAvailableJointsStore(controllableJointNames);
-    useJointStore.getState().setInitialJointValues(initialJointAngles);
-    useJointStore.getState().setDataZeroJointValues(initialJointAngles);
+    useJointStore.getState().setInitialJointValues(resolvedInitialJointAngles);
+    useJointStore.getState().setDataZeroJointValues(resolvedInitialJointAngles);
     useJointStore.getState().setDataZeroJointSource("auto");
     useJointStore.getState().setJointTopology(
       buildJointTopologySnapshot(robot, controllableJointNames),
     );
-    setStoreJointValues(initialJointAngles);
+    setStoreJointValues(resolvedInitialJointAngles);
   }, [
     robot,
     animationController,

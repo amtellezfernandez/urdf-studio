@@ -26,6 +26,17 @@ Run the browser checks against a running Studio. Set `STUDIO_URL` for a differen
 - Verify recovery through **Review → Recover** after a real reload. Compare exact store values and rendered link transforms. Allow for viewer smoothing. A shoulder-only edit must move the elbow in world space while preserving its angle relative to the arm.
 - For Blender checks, set `URDF_STUDIO_BLENDER_PATH` on the backend and `BLENDER_PATH` on the test process. The conversion test runs without Blender if the latter is unset.
 
+## Joint motion architecture
+
+- Use `i-love-urdf` for URDF parsing, validation, source transformations, conversions, and effort-limit parsing. Do not add a second XML parser in viewer or motion code.
+- `urdf-loader` owns runtime URDF joints, applies revolute/prismatic limits, and propagates mimic followers from multiplier and offset metadata.
+- Keep URDF mimic rendering in `urdf-loader`. Send driver values to its `setJointValue(s)` APIs rather than reproducing those transforms.
+- `i-love-urdf/browser` owns the pure joint-pose definition and resolution APIs (`JointPoseDefinition`, `clampJointValue`, and `resolveJointPose`). Studio imports them through `@/shared/lib/urdfBrowser`.
+- `jointValueRange.ts` resolves sidebar display ranges and hard bounds, including one-sided limits. `jointMotion.js` owns only browser velocity-limited drag behavior.
+- Native MJCF/USD joint values, limits, velocity, and effort edits are owned by `nativeRobotStructure.ts`.
+- URDF startup/recovery limits are read through `getJointLimits`. Use `useRobotJointSync` to resolve initial and restored values before applying a pose.
+- `useJointDragUndo` records completed edits per store and persists history through the matching local or native draft owner.
+
 ## Delivery
 
 When asked to push directly without Actions, run the relevant checks locally, stage only the task files and run `git diff --cached --check`. Include `[skip ci]` in the commit message. Push with `git push origin HEAD:refs/heads/urdf-studio-main` and verify the remote SHA. Check the commit's workflow count with `gh api repos/amtellezfernandez/urdf-studio/actions/runs --method GET -f head_sha="$(git rev-parse HEAD)" --jq '.total_count'`.

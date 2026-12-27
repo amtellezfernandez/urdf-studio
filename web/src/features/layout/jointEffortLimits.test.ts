@@ -1,13 +1,17 @@
 /** @vitest-environment jsdom */
 
 import { describe, expect, it } from "vitest";
+import { parseJointLimitsFromURDF } from "@/shared/lib/urdfBrowser";
 
-import { parseJointEffortLimits } from "@/features/layout/jointEffortLimits";
+import { selectJointEffortLimits } from "@/features/layout/jointEffortLimits";
 
-describe("parseJointEffortLimits", () => {
+const projectEffortsFromUrdf = (urdf: string) =>
+  selectJointEffortLimits(parseJointLimitsFromURDF(urdf));
+
+describe("selectJointEffortLimits", () => {
   it("reads positive effort limits by joint name", () => {
     expect(
-      parseJointEffortLimits(`
+      projectEffortsFromUrdf(`
         <robot name="demo">
           <joint name="shoulder" type="revolute">
             <limit lower="-1" upper="1" effort="12.5" velocity="2"/>
@@ -25,7 +29,7 @@ describe("parseJointEffortLimits", () => {
 
   it("reports null for missing, zero, negative, and invalid efforts", () => {
     expect(
-      parseJointEffortLimits(`
+      projectEffortsFromUrdf(`
         <robot name="demo">
           <joint name="missing" type="fixed"/>
           <joint name="zero" type="revolute"><limit effort="0"/></joint>
@@ -42,7 +46,7 @@ describe("parseJointEffortLimits", () => {
   });
 
   it("returns an empty map for empty or invalid URDF", () => {
-    expect(parseJointEffortLimits()).toEqual({});
-    expect(parseJointEffortLimits("<robot><joint>")).toEqual({});
+    expect(selectJointEffortLimits()).toEqual({});
+    expect(projectEffortsFromUrdf("<robot><joint>")).toEqual({});
   });
 });

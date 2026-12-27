@@ -355,6 +355,7 @@ function describeModel(model) {
       path: `joint/${id}`, name: !model.names[model.name_jntadr[id]] ? `joint_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT.value, id),
       parentPath: body.parentPath, body1Path: body.path, group: "Joints", typeName: "Joint",
       jointType: type === 3 ? "revolute" : "prismatic",
+      initialValue: model.qpos0[model.jnt_qposadr[id]],
       axis: Array.from(model.jnt_axis.slice(id * 3, id * 3 + 3)),
       pivot: Array.from(model.jnt_pos.slice(id * 3, id * 3 + 3)),
     };

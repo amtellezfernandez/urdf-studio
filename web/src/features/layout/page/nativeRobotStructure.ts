@@ -1,4 +1,5 @@
 import type { JointDragHistory } from "@/features/viewer/useJointDragUndo";
+import { clampJointValue, resolveJointPose, type JointPoseDefinition } from "@/shared/lib/urdfBrowser";
 import { create } from "zustand";
 
 export type NativeRobotStructureItem = {
@@ -12,6 +13,7 @@ export type NativeRobotStructureItem = {
   pivot?: [number, number, number];
   lowerLimit?: number;
   upperLimit?: number;
+  initialValue?: number;
   velocity?: number | null;
   effort?: number | null;
   body0Path?: string | null;
@@ -26,6 +28,23 @@ export type NativeRobotStructure = {
 };
 
 export type JointEdit = Pick<NativeRobotStructureItem, "axis" | "pivot" | "lowerLimit" | "upperLimit" | "velocity" | "effort">;
+
+const poseJointCache = new WeakMap<NativeRobotStructure, JointPoseDefinition[]>();
+
+const poseJoints = (structure: NativeRobotStructure | null): JointPoseDefinition[] => {
+  if (!structure) return [];
+  const cached = poseJointCache.get(structure);
+  if (cached) return cached;
+  const joints = structure.joints.map(({ path, jointType, lowerLimit, upperLimit, initialValue }) => ({
+    id: path,
+    type: jointType ?? "fixed" as const,
+    lower: lowerLimit,
+    upper: upperLimit,
+    initial: initialValue,
+  }));
+  poseJointCache.set(structure, joints);
+  return joints;
+};
 
 type NativeRobotStructureState = {
   structure: NativeRobotStructure | null;
@@ -64,19 +83,16 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
       if (lowerLimit === undefined || upperLimit === undefined || !Number.isFinite(lowerLimit) ||
           !Number.isFinite(upperLimit) || lowerLimit >= upperLimit) return state;
     }
-    const clamp = (value: number) => Math.min(upperLimit ?? Infinity, Math.max(lowerLimit ?? -Infinity, value));
     return {
       structure: { ...state.structure, joints: state.structure.joints.map(item => item === joint ? updated : item) },
       jointEdits: { ...state.jointEdits, [path]: { ...state.jointEdits[path], ...edit } },
-      jointValues: { ...state.jointValues, [path]: clamp(state.jointValues[path] ?? 0) },
-      initialJointValues: { ...state.initialJointValues, [path]: clamp(state.initialJointValues[path] ?? 0) },
+      jointValues: { ...state.jointValues, [path]: clampJointValue(state.jointValues[path] ?? 0, lowerLimit ?? -Infinity, upperLimit ?? Infinity) },
+      initialJointValues: { ...state.initialJointValues, [path]: clampJointValue(state.initialJointValues[path] ?? 0, lowerLimit ?? -Infinity, upperLimit ?? Infinity) },
     };
   }),
   setDragHistory: (dragHistory) => set({ dragHistory }),
   setStructure: (structure) => {
-    const initialJointValues = Object.fromEntries(
-      (structure?.joints ?? []).map((joint) => [joint.path, 0])
-    );
+    const initialJointValues = resolveJointPose(poseJoints(structure), {}, {});
     set({ structure, dragHistory: undefined, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
   },
   selectPath: (path) => set({ selectedPath: path }),
@@ -87,9 +103,14 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
       else hiddenPaths.add(path);
       return { hiddenPaths };
     }),
-  setJointValue: (path, value) =>
-    set((state) => ({ jointValues: { ...state.jointValues, [path]: value } })),
-  setJointValues: (values) => set({ jointValues: { ...values } }),
+  setJointValue: (path, value) => set((state) => {
+    const joint = state.structure?.joints.find(item => item.path === path);
+    if (!joint || joint.jointType === "fixed" || !Number.isFinite(value)) return state;
+    return { jointValues: { ...state.jointValues, [path]: clampJointValue(value, joint.lowerLimit ?? -Infinity, joint.upperLimit ?? Infinity) } };
+  }),
+  setJointValues: (values) => set((state) => ({
+    jointValues: resolveJointPose(poseJoints(state.structure), values, state.jointValues),
+  })),
   resetJointValues: () =>
     set((state) => ({ jointValues: { ...state.initialJointValues } })),
 }));

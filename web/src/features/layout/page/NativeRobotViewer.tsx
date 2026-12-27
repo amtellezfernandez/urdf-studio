@@ -106,10 +106,10 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
       if (event.data?.type === "USD_STRUCTURE" || event.data?.type === "MJCF_STRUCTURE") {
         const structure = event.data.structure as NativeRobotStructure;
         setStructure(structure);
-        if (source.jointValues) setJointValues(source.jointValues);
         for (const [path, edit] of Object.entries(source.jointEdits ?? {})) {
           useNativeRobotStructureStore.getState().editJoint(path, edit);
         }
+        if (source.jointValues) setJointValues(source.jointValues);
         if (source.selectedPath && structure.joints.some(joint => joint.path === source.selectedPath)) {
           useNativeRobotStructureStore.getState().selectPath(source.selectedPath);
         }

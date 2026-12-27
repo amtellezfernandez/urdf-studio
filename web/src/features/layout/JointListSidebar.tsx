@@ -71,7 +71,7 @@ import {
   DEFAULT_RIGHT_SIDEBAR_WIDTH,
   JOINT_LIST_SIDEBAR_PARAMS,
 } from "@/features/layout/jointListSidebarParams";
-import { parseJointEffortLimits } from "@/features/layout/jointEffortLimits";
+import { selectJointEffortLimits } from "@/features/layout/jointEffortLimits";
 import { HierarchyJointBrowserView } from "@/features/layout/HierarchyJointBrowserView";
 import { SidebarWorldSection } from "@/features/layout/SidebarWorldSection";
 import { CameraEditorPanel } from "@/features/layout/CameraEditorPanel";
@@ -238,7 +238,7 @@ export const JointListSidebar = ({
   const [activeMovingJointNames, setActiveMovingJointNames] = useState<Set<string>>(new Set());
   const liveJointValues = useJointStore((state) => state.jointValues);
   const liveJointValuesRef = useRef<Record<string, number>>({});
-  const jointEffortLimits = useMemo(() => parseJointEffortLimits(urdfContent), [urdfContent]);
+  const jointEffortLimits = useMemo(() => selectJointEffortLimits(jointLimits), [jointLimits]);
 
   // Use selectedLink from props instead of local state
   const selectedLink = selectedLinkProp ?? null;
