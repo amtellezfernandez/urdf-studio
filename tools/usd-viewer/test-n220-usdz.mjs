@@ -132,7 +132,6 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await page.getByText("joint_2", { exact: true }).first().click();
   await checkMotionLimits(page);
   await expect.poll(async () => Number(await pivot.inputValue())).toBeCloseTo(newPivot, 6);
-  await checkDragHistory(page, slider, () => recoveredFrame.evaluate(readPose));
   await workspaceAction(page, "Revert");
   const revertedViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
   const revertedFrame = await revertedViewer.contentFrame();
@@ -202,18 +201,20 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   }, shoulder.body1Path);
   assert.ok(point);
   const box = await canvas.boundingBox();
-  await reopenedPage.mouse.move(box.x + point.x, box.y + point.y);
-  for (const [direction, limit] of [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]]) {
-    await checkViewportDrag(reopenedPage, reopenedSlider, box, point, direction, limit);
-    const moved = await reopenedFrame.evaluate(readPose);
-    const delta = new Matrix4().fromArray(moved.shoulder).multiply(new Matrix4().fromArray(reopened.shoulder).invert());
-    const rotation = new Matrix4().makeRotationAxis(worldAxis, limit);
-    assert.ok(worldPivot.clone().applyMatrix4(delta).distanceTo(worldPivot) < tolerance,
-      "The reopened shoulder must rotate around the edited pivot");
-    assert.ok(error(delta.elements.slice(0, 12), rotation.elements.slice(0, 12)) < tolerance,
-      `Axis ${worldAxis.toArray()} at ${limit}, actual rotation ${delta.elements.slice(0, 12)}`);
-    assert.ok(error(relativeElbow(moved), relativeElbow(reopened)) < tolerance);
-  }
-  await reopenedPage.mouse.up();
+  await checkDragHistory(reopenedPage, reopenedSlider, () => reopenedFrame.evaluate(readPose), async () => {
+    await reopenedPage.mouse.move(box.x + point.x, box.y + point.y);
+    for (const [direction, limit] of [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]]) {
+      await checkViewportDrag(reopenedPage, reopenedSlider, box, point, direction, limit);
+      const moved = await reopenedFrame.evaluate(readPose);
+      const delta = new Matrix4().fromArray(moved.shoulder).multiply(new Matrix4().fromArray(reopened.shoulder).invert());
+      const rotation = new Matrix4().makeRotationAxis(worldAxis, limit);
+      assert.ok(worldPivot.clone().applyMatrix4(delta).distanceTo(worldPivot) < tolerance,
+        "The reopened shoulder must rotate around the edited pivot");
+      assert.ok(error(delta.elements.slice(0, 12), rotation.elements.slice(0, 12)) < tolerance,
+        `Axis ${worldAxis.toArray()} at ${limit}, actual rotation ${delta.elements.slice(0, 12)}`);
+      assert.ok(error(relativeElbow(moved), relativeElbow(reopened)) < tolerance);
+    }
+    await reopenedPage.mouse.up();
+  });
   t.diagnostic(`Elbow transform error relative to shoulder: ${bendError}`);
 });

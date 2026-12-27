@@ -44,10 +44,16 @@ export async function checkViewportDrag(page, slider, box, point, direction, lim
     limit, velocity, direction === -1);
 }
 
-export async function checkDragHistory(page, slider, readPose) {
+export async function checkDragHistory(page, slider, readPose, dragViewport) {
   const angle = async () => Number(await slider.getAttribute("aria-valuenow"));
+  const original = { value: await angle(), pose: await readPose() };
+  if (dragViewport) {
+    await dragViewport();
+    await expect.poll(readPose).not.toEqual(original.pose);
+  }
   const before = await angle();
-  const original = await readPose();
+  const viewport = { value: before, pose: await readPose() };
+  if (dragViewport) expect(before).not.toBe(original.value);
   const box = await slider.boundingBox();
   const lower = Number(await slider.getAttribute("aria-valuemin"));
   const upper = Number(await slider.getAttribute("aria-valuemax"));
@@ -60,13 +66,15 @@ export async function checkDragHistory(page, slider, readPose) {
   await expect.poll(async () => Math.abs(await angle() - before)).toBeGreaterThan(0.05);
   await page.mouse.up();
   const after = await angle();
-  await expect.poll(readPose).not.toEqual(original);
-  const changed = await readPose();
-  for (const [shortcut, value, pose] of [
-    ["Control+z", before, original],
-    ["Control+Shift+z", after, changed],
-    ["Control+z", before, original],
-  ]) {
+  await expect.poll(readPose).not.toEqual(viewport.pose);
+  const changed = { value: after, pose: await readPose() };
+  const steps = [
+    ["Control+z", viewport],
+    ...(dragViewport ? [["Control+z", original], ["Control+y", viewport]] : []),
+    ["Control+Shift+z", changed],
+    ["Control+z", viewport],
+  ];
+  for (const [shortcut, { value, pose }] of steps) {
     await page.keyboard.press(shortcut);
     await expect.poll(angle).toBeCloseTo(value, 6);
     await expect.poll(readPose, { timeout: 15000 }).toEqual(pose);
