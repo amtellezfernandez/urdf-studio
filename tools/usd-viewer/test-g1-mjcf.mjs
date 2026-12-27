@@ -200,7 +200,8 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   const expected = { axis: newAxis === "X-axis" ? [1, 0, 0] : [0, 1, 0], limits: [-1.2, 1.3] };
   await expect.poll(settings).toEqual(expected);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save XML", exact: true }).click();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Save XML", exact: true }).click();
   const xml = await download;
   const folder = await mkdtemp(join(tmpdir(), "studio-g1-"));
   t.after(() => rm(folder, { recursive: true, force: true }));

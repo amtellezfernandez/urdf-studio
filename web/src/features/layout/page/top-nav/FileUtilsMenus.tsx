@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,11 +59,7 @@ export function FileUtilsMenus({
 }: FileUtilsMenusProps & FileUtilsMenuActionProps) {
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button className={cn(menuTriggerClass, "ml-1")}>File</button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className={cn("w-56", menuContentClass)}>
+      <FileMenu>
           <DropdownMenuItem onClick={openExportDialog} className={menuItemClass}>
             Export
           </DropdownMenuItem>
@@ -105,8 +102,7 @@ export function FileUtilsMenus({
           >
             Reset
           </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      </FileMenu>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -160,5 +156,18 @@ export function FileUtilsMenus({
         </DropdownMenuContent>
       </DropdownMenu>
     </>
+  );
+}
+
+export function FileMenu({ children }: { children: ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button className={cn(menuTriggerClass, "ml-1")}>File</button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className={cn("w-56", menuContentClass)}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

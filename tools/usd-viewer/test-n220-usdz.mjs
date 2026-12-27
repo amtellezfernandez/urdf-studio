@@ -114,7 +114,8 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   }, { timeout: 45000, message: "Recover both edited world transforms after reload" }).toBeLessThan(tolerance);
 
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export USDZ", exact: true }).click();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export USDZ", exact: true }).click();
   const packageFile = await download;
   assert.match(packageFile.suggestedFilename(), /\.usdz$/i);
   await packageFile.saveAs(join(second, "second.usdz"));

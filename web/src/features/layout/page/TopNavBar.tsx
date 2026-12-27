@@ -2,6 +2,7 @@ import { Bug } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { TOP_NAV_HEIGHT } from "@/features/layout/page/constants";
+import { NativeFileMenu } from "./top-nav/NativeFileMenu";
 import { FileUtilsMenus } from "@/features/layout/page/top-nav/FileUtilsMenus";
 import { WorldsMenu } from "@/features/layout/page/top-nav/WorldsMenu";
 import { ViewMenu } from "@/features/layout/page/top-nav/ViewMenu";
@@ -276,13 +277,14 @@ export const TopNavBar = (props: TopNavBarProps) => {
       </Link>
 
       <div className="flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden">
+        {props.nativeRobotSource && <NativeFileMenu source={props.nativeRobotSource} />}
         {props.onConvertNativeUsdToUrdf && (
           <button type="button" className="shrink-0 px-2 text-xs" title="Open source kinematics in the URDF editor" onClick={props.onConvertNativeUsdToUrdf}>Convert to URDF</button>
         )}
         <TopNavMenus
           {...props}
           canRevert={props.canRevert}
-          showMenus={props.showMenus}
+          showMenus={props.showMenus && !props.nativeRobotSource}
           workspaceModeUi={workspaceModeUi}
         />
       </div>

@@ -1484,6 +1484,7 @@ const Index = () => {
   ]);
 
   const topNavBarProps: PageLayoutProps["topNavBarProps"] = {
+    nativeRobotSource,
     workspaceMode,
     onWorkspaceModeChange: workspaceController.setMode,
     onGoHome: handleGoHome,
