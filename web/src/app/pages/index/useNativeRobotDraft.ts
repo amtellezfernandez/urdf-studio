@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useJointStore } from "@/shared/store/useJointStore";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { clearDraft, readDraft, storeDraft, rememberDraft } from "@/app/pages/index/robotDraftStorage";
+import { resolveDraftId } from "./draftIdentity";
 import { toast } from "sonner";
 import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
 import type { UrdfCheckpoint } from "./useLocalUrdfDraft";
@@ -103,7 +104,7 @@ export const useNativeRobotDraft = ({
 }: UseNativeRobotDraftParams) => {
   const [checkpoint, setCheckpoint] = useState<NativeCheckpoint>();
   const active = useRef<{ source: NativeRobotSource; id: string } | null>(null);
-  const restored = useRef<{ source: NativeRobotSource; checkpoint?: NativeCheckpoint } | null>(null);
+  const restored = useRef<{ source: NativeRobotSource; checkpoint?: NativeCheckpoint; draftId?: string } | null>(null);
   const [ready, setReady] = useState(false);
   const [recoveryDraft, setRecoveryDraft] = useState<StoredNativeDraft | null>(null);
 
@@ -127,10 +128,11 @@ export const useNativeRobotDraft = ({
       setCheckpoint(undefined);
       return;
     }
-    const draftId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const restoredSource = restored.current?.source === nativeRobotSource ? restored.current : undefined;
+    const draftId = resolveDraftId(restoredSource?.draftId);
     // Strict Mode can replay this effect for the same source.
-    const saved = restored.current?.source === nativeRobotSource ? restored.current.checkpoint : undefined;
-    if (restored.current?.source !== nativeRobotSource) restored.current = null;
+    const saved = restoredSource?.checkpoint;
+    if (!restoredSource) restored.current = null;
     setCheckpoint(saved);
     active.current = { source: nativeRobotSource, id: draftId };
     const { format } = nativeRobotSource;
@@ -186,7 +188,7 @@ export const useNativeRobotDraft = ({
         source.dragHistory = pose.dragHistory;
       }
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
-    restored.current = { source, checkpoint: recoveryDraft.checkpoint };
+    restored.current = { source, checkpoint: recoveryDraft.checkpoint, draftId: recoveryDraft.draftId };
     setNativeRobotSource(source);
     setHasWorldOnlyContent(true);
     setRecoveryDraft(null);

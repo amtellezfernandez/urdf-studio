@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { clearDraft, readDraft, storeDraft, rememberDraft } from "@/app/pages/index/robotDraftStorage";
 import { saveConvertedUrdf } from "./useNativeRobotDraft";
+import { resolveDraftId } from "./draftIdentity";
 import { useJointStore } from "@/shared/store/useJointStore";
 import type { LoadUrdfTextOptions } from "@/features/urdf/loader/urdfLoaderTypes";
 
@@ -63,7 +64,7 @@ export function useLocalUrdfDraft({
       if (!converted) useJointStore.setState({ dragHistory: undefined });
     }
     recovering.current = false;
-    const id = recoveredDraftId ?? crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const id = resolveDraftId(recoveredDraftId);
     draftId.current = id;
     // Keep rapid joint updates independent of the much larger mesh snapshot.
     return useJointStore.subscribe((state, previous) => {
