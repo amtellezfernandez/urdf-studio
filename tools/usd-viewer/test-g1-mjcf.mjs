@@ -213,6 +213,8 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
       const request = db.transaction("latest").objectStore("latest").get("source");
       request.onsuccess = () => resolve(request.result);
     });
+    window.savedAssets = new Map(draft.files.map(({ path, blob }) => [path, blob]));
+    db.close();
     return draft.files.map(({ path }) => ({ path, primary: path === draft.primaryPath }));
   });
   for (const { path, primary } of files) {
@@ -222,9 +224,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
       await xml.saveAs(dest);
     } else {
       const encoded = await page.evaluate(async path => {
-        const { readDraft } = await import("/src/app/pages/index/robotDraftStorage.ts");
-        const draft = await readDraft("source");
-        const blob = draft.files.find(file => file.path === path).blob;
+        const blob = window.savedAssets.get(path);
         return new Promise(resolve => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result.split(",")[1]);
