@@ -1,4 +1,4 @@
-import { workspaceAction } from "./workspace-actions.mjs";
+import { workspaceAction, editMotionLimits, checkMotionLimits } from "./workspace-actions.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,6 +71,8 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
   await expect(slider).toHaveCount(0);
   await page.getByText("joint_2", { exact: true }).first().click();
+  await expect(page.getByLabel("Max joint velocity")).toHaveValue("1.744");
+  await editMotionLimits(page);
   const axis = page.getByRole("combobox", { name: "Joint axis" });
   const newAxis = (await axis.innerText()).trim() === "X-axis" ? "Y-axis" : "X-axis";
   await axis.click();
@@ -128,6 +130,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
     return pose ? error(latest.elbow, pose.elbow) : Infinity;
   }, { timeout: 45000 }).toBeLessThan(tolerance);
   await page.getByText("joint_2", { exact: true }).first().click();
+  await checkMotionLimits(page);
   await expect.poll(async () => Number(await pivot.inputValue())).toBeCloseTo(newPivot, 6);
   await workspaceAction(page, "Revert");
   const revertedViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
@@ -147,6 +150,7 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   const { page: reopenedPage, frame: reopenedFrame, pose: reopened } = await openPackage(browser, second);
   await reopenedPage.getByText("joint_2", { exact: true }).first().click();
   await expect(reopenedPage.getByRole("combobox", { name: "Joint axis" })).toHaveText(newAxis);
+  await checkMotionLimits(reopenedPage);
   const reopenedPivot = reopenedPage.getByLabel("Pivot X", { exact: true });
   await expect.poll(async () => Number(await reopenedPivot.inputValue())).toBeCloseTo(newPivot, 6);
   const reopenedSlider = reopenedPage.getByRole("slider", { name: "Move joint_2" });

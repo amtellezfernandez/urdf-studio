@@ -62,7 +62,7 @@ import type { URDFRobot } from "urdf-loader";
 interface JointControlProps {
   cardinalAxesOnly?: boolean;
   jointName: string;
-  jointInfo?: JointLimitInfo;
+  jointInfo?: JointLimitInfo & { effort?: number | null };
   jointAxis?: JointAxisInfo;
   currentValue?: number;
   onValueChange: (value: number) => void;
@@ -653,7 +653,7 @@ export const JointControl = ({
                 placeholder={velocityPlaceholder}
                 state={velocityAttribute}
                 step={velocityStep}
-                title={getLimitAttributeInputTitle("velocity", velocityAttribute)}
+                title={urdfContent ? getLimitAttributeInputTitle("velocity", velocityAttribute) : "Maximum joint velocity"}
                 unit={velocityUnit}
                 value={velocityDisplay}
               />
@@ -668,7 +668,7 @@ export const JointControl = ({
                 placeholder={effortPlaceholder}
                 state={effortAttribute}
                 step={JOINT_CONTROL_PARAMS.effort.step}
-                title={getLimitAttributeInputTitle("effort", effortAttribute)}
+                title={urdfContent ? getLimitAttributeInputTitle("effort", effortAttribute) : "Maximum joint effort"}
                 unit={effortUnit}
                 value={effortDisplay}
               />

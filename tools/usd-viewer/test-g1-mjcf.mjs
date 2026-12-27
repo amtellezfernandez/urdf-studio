@@ -1,4 +1,4 @@
-import { workspaceAction } from "./workspace-actions.mjs";
+import { workspaceAction, editMotionLimits, checkMotionLimits } from "./workspace-actions.mjs";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { test } from "node:test";
@@ -169,8 +169,10 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   };
   await drag(point, (await pose()).shoulder);
   const saved = await pose();
+  await editMotionLimits(page);
   await workspaceAction(page, "Save");
   await recover(saved);
+  await checkMotionLimits(page);
   const recoveredPoint = await shoulderPoint();
   expect(recoveredPoint).toBeDefined();
   await drag(recoveredPoint, saved.shoulder, -1);
@@ -250,6 +252,8 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   await expect.poll(settings).toEqual(expected);
   await shoulder.click();
   await expect(axis).toHaveText(newAxis);
+  await checkMotionLimits(page);
+  expect(await canvas.evaluate(() => Array.from(window.viewer.model.jnt_actfrcrange.slice(0, 2)))).toEqual([-42, 42]);
   await expect(slider).toHaveAttribute("aria-valuemin", "-1.2");
   await expect(slider).toHaveAttribute("aria-valuemax", "1.3");
   const pick = await shoulderPoint();

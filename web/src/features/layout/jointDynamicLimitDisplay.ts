@@ -132,20 +132,19 @@ export const resolveJointDynamicLimitDisplayState = ({
   urdfContent,
 }: {
   angleUnit: "rad" | "deg";
-  jointInfo?: JointLimitInfo;
+  jointInfo?: JointLimitMetadata;
   jointName: string;
   jointType: string;
   urdfContent?: string;
 }): JointDynamicLimitDisplayState => {
   const linear = jointType === "prismatic";
   const velocityConfig = resolveVelocityDisplayConfig(linear ? "rad" : angleUnit);
-  const metadata = jointInfo as JointLimitMetadata | undefined;
   const urdfAttributes = readJointLimitAttributesFromUrdf({ jointName, urdfContent });
 
   const velocityAttribute =
     urdfAttributes !== undefined
       ? urdfAttributes.velocity
-      : parseLimitAttributeDebugState(metadata?.velocity);
+      : parseLimitAttributeDebugState(jointInfo?.velocity);
   const velocityDisplayState = resolveLimitAttributeDisplay({
     attribute: velocityAttribute,
     precision: velocityConfig.precision,
@@ -155,7 +154,7 @@ export const resolveJointDynamicLimitDisplayState = ({
   const effortAttribute =
     urdfAttributes !== undefined
       ? urdfAttributes.effort
-      : parseLimitAttributeDebugState(metadata?.effort);
+      : parseLimitAttributeDebugState(jointInfo?.effort);
   const effortDisplayState = resolveLimitAttributeDisplay({
     attribute: effortAttribute,
     precision: JOINT_CONTROL_PARAMS.effort.precision,

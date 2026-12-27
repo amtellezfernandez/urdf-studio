@@ -27,13 +27,37 @@ def export_pose_layer(source: Path, values: dict[str, float], edits: dict | None
         joint = UsdPhysics.Joint(prim)
         edit = edits.get(path)
         if edit is not None:
-            if not isinstance(edit, dict) or not set(edit) <= {"axis", "pivot", "lowerLimit", "upperLimit"}:
+            if not isinstance(edit, dict) or not set(edit) <= {"axis", "pivot", "lowerLimit", "upperLimit", "velocity", "effort"}:
                 raise ValueError(f"Invalid joint edit for {path}")
             revolute = prim.IsA(UsdPhysics.RevoluteJoint)
             if not revolute and not prim.IsA(UsdPhysics.PrismaticJoint):
                 raise ValueError(f"Unsupported joint edit for {path}")
             schema = UsdPhysics.RevoluteJoint if revolute else UsdPhysics.PrismaticJoint
             override = schema(result.OverridePrim(path))
+            for field in ("velocity", "effort"):
+                if field not in edit:
+                    continue
+                limit = edit[field]
+                if limit is not None and (type(limit) not in (int, float) or not 0 < limit <= 3.4028234e38):
+                    raise ValueError(f"Invalid {field} for {path}")
+                if field == "velocity":
+                    key = "physxJoint:maxJointVelocity"
+                    if revolute and limit is not None:
+                        limit = math.degrees(limit)
+                    if limit is not None and limit > 3.4028234e38:
+                        raise ValueError(f"Invalid velocity for {path}")
+                else:
+                    drive = UsdPhysics.DriveAPI.Get(prim, "angular" if revolute else "linear")
+                    if drive and drive.GetTypeAttr().Get() == "force":
+                        key = str(drive.GetMaxForceAttr().GetName())
+                    else:
+                        # A joint budget must not create a drive or change an acceleration drive.
+                        key = "urdfstudio:effort"
+                attribute = override.GetPrim().CreateAttribute(key, Sdf.ValueTypeNames.Float, custom=key.startswith("urdfstudio:"))
+                if limit is None:
+                    attribute.Block()
+                else:
+                    attribute.Set(limit)
             if "pivot" in edit:
                 pivot = edit["pivot"]
                 if not isinstance(pivot, list) or len(pivot) != 3 or not all(

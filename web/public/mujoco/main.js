@@ -289,6 +289,53 @@ export class Mujoco {
 }
 
 let viewer = new Mujoco();
+// MJCF has no joint speed attribute. Keep the speed in a named custom numeric,
+// separate from actuator control ranges and user-owned joint data.
+function velocityKey(id) {
+  return `urdfstudio_joint_velocity_${id}`;
+}
+
+function serializedModel(model) {
+  const path = "/studio-edited.xml";
+  if (!mujoco.mj_saveLastXML(path, model)) throw new Error("Could not save MJCF");
+  const bytes = mujoco.FS.readFile(path);
+  mujoco.FS.unlink(path);
+  return new DOMParser().parseFromString(new TextDecoder().decode(bytes), "application/xml");
+}
+
+function writeMotionLimits(document, joints, edits) {
+  const root = document.documentElement;
+  const elements = root.querySelectorAll("worldbody joint, worldbody freejoint");
+  for (const joint of joints) {
+    const edit = edits[joint.path];
+    if (!edit) continue;
+    const id = Number(joint.path.split("/")[1]);
+    const element = elements[id];
+    if (!element || (element.hasAttribute("name") && element.getAttribute("name") !== joint.name)) {
+      throw new Error(`Could not match joint ${joint.name} in exported XML`);
+    }
+    if ("effort" in edit) {
+      element.setAttribute("actuatorfrclimited", String(edit.effort != null));
+      if (edit.effort == null) element.removeAttribute("actuatorfrcrange");
+      else element.setAttribute("actuatorfrcrange", `${-edit.effort} ${edit.effort}`);
+    }
+    if ("velocity" in edit) {
+      const key = velocityKey(id);
+      let custom = root.querySelector("custom");
+      let numeric = custom?.querySelector(`numeric[name="${key}"]`);
+      if (edit.velocity == null) {
+        numeric?.remove();
+        continue;
+      }
+      if (!custom) custom = root.appendChild(document.createElement("custom"));
+      if (!numeric) numeric = custom.appendChild(document.createElement("numeric"));
+      numeric.setAttribute("name", key);
+      numeric.setAttribute("data", String(edit.velocity));
+    }
+  }
+  return new XMLSerializer().serializeToString(document);
+}
+
 function describeModel(model) {
   const name = (type, id) => mujoco.mj_id2name(model, type, id) || `body_${id}`;
   const links = Array.from({ length: model.nbody }, (_, id) => ({
@@ -296,6 +343,10 @@ function describeModel(model) {
     parentPath: id ? `body/${model.body_parentid[id]}` : null, group: "Bodies", typeName: "Body",
   }));
   const joints = [];
+  // The WASM boolean array is unbound. The writer exposes the compiled flags.
+  const effortFlags = model.jnt_actfrcrange.some(value => value !== 0)
+    ? serializedModel(model).querySelectorAll("worldbody joint, worldbody freejoint")
+    : null;
   for (let id = 0; id < model.njnt; id++) {
     const type = model.jnt_type[id];
     if (type !== 2 && type !== 3) continue;
@@ -309,6 +360,15 @@ function describeModel(model) {
     };
     const accessor = model.jnt(id);
     const limited = accessor.limited;
+    if (effortFlags?.[id]?.getAttribute("actuatorfrclimited") === "true") {
+      const [lower, upper] = model.jnt_actfrcrange.slice(id * 2, id * 2 + 2);
+      if (upper > 0 && upper === -lower) joint.effort = upper;
+    }
+    const numeric = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_NUMERIC.value, velocityKey(id));
+    if (numeric >= 0 && model.numeric_size[numeric] === 1) {
+      const value = model.numeric_data[model.numeric_adr[numeric]];
+      if (Number.isFinite(value) && value > 0) joint.velocity = value;
+    }
     accessor.delete();
     if (limited) {
       joint.lowerLimit = model.jnt_range[id * 2];
@@ -332,10 +392,7 @@ window.addEventListener("message", async (event) => {
         break;
       case "MJCF_SAVE_XML": {
         if (!viewer.structure) break;
-        const path = "/studio-edited.xml";
-        if (!mujoco.mj_saveLastXML(path, viewer.model)) throw new Error("Could not save MJCF");
-        const xml = mujoco.FS.readFile(path);
-        mujoco.FS.unlink(path);
+        const xml = writeMotionLimits(serializedModel(viewer.model), viewer.structure.joints, JSON.parse(viewer.edits));
         const link = document.createElement("a");
         link.download = viewer.sourceName;
         link.href = URL.createObjectURL(new Blob([xml], { type: "application/xml" }));
@@ -354,6 +411,10 @@ window.addEventListener("message", async (event) => {
             const id = Number(joint.path.split("/")[1]);
             if (edit.axis) model.jnt_axis.set(edit.axis, id * 3);
             if (edit.pivot) model.jnt_pos.set(edit.pivot, id * 3);
+            if ("effort" in edit) {
+              const effort = edit.effort ?? 0;
+              model.jnt_actfrcrange.set([-effort, effort], id * 2);
+            }
             if (edit.lowerLimit !== undefined) {
               model.jnt_range.set([edit.lowerLimit, edit.upperLimit], id * 2);
               const accessor = model.jnt(id);

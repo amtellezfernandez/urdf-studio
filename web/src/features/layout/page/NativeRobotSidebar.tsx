@@ -17,10 +17,12 @@ import { ChevronsLeft } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-const jointInfo = (item: NativeRobotStructureItem): JointLimitInfo => ({
+const jointInfo = (item: NativeRobotStructureItem): JointLimitInfo & { effort?: number | null } => ({
   type: item.jointType ?? "fixed",
   lower: item.lowerLimit ?? null,
   upper: item.upperLimit ?? null,
+  velocity: item.velocity,
+  effort: item.effort,
 });
 
 type NativeRobotSidebarProps = {
@@ -150,7 +152,8 @@ export const NativeRobotSidebar = ({
                       tab === "joints" ? (
                         <JointListItem
                           angleUnit={angleUnit}
-                          showMotionMetrics={false}
+                          showMotionMetrics={item.velocity != null || item.effort != null}
+                          effortLimit={item.effort}
                           key={item.path}
                           jointName={item.name}
                           jointInfo={jointInfo(item)}
@@ -207,6 +210,8 @@ export const NativeRobotSidebar = ({
                   hideValueDisplay
                   cardinalAxesOnly={source.format === "USD"}
                   onValueChange={value => setJointValue(selectedJoint.path, value)}
+                  onVelocityChange={selectedJoint.jointType !== "fixed" ? velocity => editJoint(selectedJoint.path, { velocity }) : undefined}
+                  onEffortChange={selectedJoint.jointType !== "fixed" ? effort => editJoint(selectedJoint.path, { effort }) : undefined}
                   onAxisChange={(_, axis) => {
                     const length = Math.hypot(...axis);
                     if (length > 0) editJoint(selectedJoint.path, { axis: [axis[0] / length, axis[1] / length, axis[2] / length] });

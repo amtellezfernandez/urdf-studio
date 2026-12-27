@@ -48,6 +48,14 @@ export function collectUsdStructure(stage) {
       const vector = readAttribute("physics:axis");
       const lower = readAttribute("physics:lowerLimit");
       const upper = readAttribute("physics:upperLimit");
+      const velocity = readAttribute("physxJoint:maxJointVelocity");
+      const drive = revolute ? "angular" : "linear";
+      const driveType = readAttribute(`drive:${drive}:physics:type`);
+      const effort = driveType === "force"
+        ? readAttribute(`drive:${drive}:physics:maxForce`)
+        : readAttribute("urdfstudio:effort");
+      if (Number.isFinite(velocity) && velocity > 0) item.velocity = revolute ? velocity * Math.PI / 180 : velocity;
+      if (Number.isFinite(effort) && effort > 0) item.effort = effort;
       const localPos0 = readAttribute("physics:localPos0");
       const localRot0 = readAttribute("physics:localRot0");
       const axis = typeof vector === "string"
