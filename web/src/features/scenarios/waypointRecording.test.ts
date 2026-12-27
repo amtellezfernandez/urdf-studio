@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  appendCurveSample,
   buildWaypointsDocument,
+  compileMotion,
   interpolateWaypoints,
   waypointsDuration,
   type RecordedKeyframe,
@@ -65,5 +67,17 @@ describe("buildWaypointsDocument", () => {
 
   it("computes duration from the last keyframe", () => {
     expect(waypointsDuration(KEYFRAMES)).toBe(2);
+  });
+});
+
+describe("appendCurveSample", () => {
+  it("appends finite moving-joint samples and updates range metadata", () => {
+    const motion = compileMotion([{ time_s: 0, joints: { still: 2 } }]);
+    appendCurveSample(motion.curves, { time_s: 1, joints: { moving: -3, still: 2, invalid: NaN } });
+    expect(motion.curves.get("moving")).toEqual({ keys: [{ time_s: 1, value: -3 }], min: -3, max: -3 });
+    expect(motion.curves.get("still")).toEqual({
+      keys: [{ time_s: 0, value: 2 }, { time_s: 1, value: 2 }], min: 2, max: 2,
+    });
+    expect(motion.curves.has("invalid")).toBe(false);
   });
 });

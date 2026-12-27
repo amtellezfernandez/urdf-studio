@@ -8,14 +8,16 @@ import { Input } from "@/shared/ui/input";
 import { NumberInput } from "@/shared/ui/number-input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { saveAuthoredScenario } from "@/features/scenarios/scenariosApi";
-import { MotionTimeline } from "@/features/scenarios/MotionTimeline";
+import type { MotionJoint } from "@/features/scenarios/MotionTimeline";
 import { MotionLibraryPanel } from "@/features/scenarios/MotionLibraryPanel";
-import { useWaypointRecorder } from "@/features/scenarios/useWaypointRecorder";
+import { MotionDock } from "./MotionDock";
+import { buildWaypointsDocument } from "./waypointRecording";
+import type { MotionEngine } from "@/features/scenarios/useWaypointRecorder";
 import { WAYPOINT_RECORDER_PARAMS } from "@/features/scenarios/waypointRecorderParams";
 
 export type WaypointRecorderContext = {
-  getJointValues: () => Record<string, number>;
-  setJointValues: (values: Record<string, number>) => void;
+  motionJoints: MotionJoint[];
+  engine: MotionEngine;
   buildWorldEnvelope: () => Promise<unknown>;
   worldObjectIds: string[];
   robotUrdf: string | null;
@@ -23,10 +25,9 @@ export type WaypointRecorderContext = {
 };
 
 export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderContext }) => {
-  const recorder = useWaypointRecorder({
-    getJointValues: context.getJointValues,
-    setJointValues: context.setJointValues,
-  });
+  const recorder = context.engine;
+  const keyframes = recorder.useMotion(state => state.motion.frames);
+  const usesAttach = keyframes.some(frame => Boolean(frame.attach));
   const [scenarioName, setScenarioName] = useState("");
   const [targetObject, setTargetObject] = useState<string>("");
   const [containerObject, setContainerObject] = useState<string>("");
@@ -36,12 +37,12 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
   const objectOptions = context.worldObjectIds;
   const canSave = useMemo(
     () =>
-      recorder.keyframes.length >= 2 &&
+      keyframes.length >= 2 &&
       scenarioName.trim().length > 0 &&
       Boolean(targetObject) &&
       Boolean(containerObject) &&
-      (!recorder.usesAttach || attachLink !== WAYPOINT_RECORDER_PARAMS.noneValue),
-    [recorder.keyframes.length, recorder.usesAttach, scenarioName, targetObject, containerObject, attachLink]
+      (!usesAttach || attachLink !== WAYPOINT_RECORDER_PARAMS.noneValue),
+    [keyframes.length, usesAttach, scenarioName, targetObject, containerObject, attachLink]
   );
 
   const handleSave = async () => {
@@ -51,11 +52,11 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
       const summary = await saveAuthoredScenario({
         name: scenarioName.trim(),
         world,
-        waypoints: recorder.document,
+        waypoints: buildWaypointsDocument(keyframes),
         target_object_id: targetObject,
         container_object_id: containerObject,
         attach_link:
-          recorder.usesAttach && attachLink !== WAYPOINT_RECORDER_PARAMS.noneValue
+          usesAttach && attachLink !== WAYPOINT_RECORDER_PARAMS.noneValue
             ? attachLink
             : null,
         robot_urdf: context.robotUrdf,
@@ -70,62 +71,12 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
 
   return (
     <div className="space-y-4 p-1 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        {recorder.isRecording ? (
-          <Button size="sm" variant="destructive" onClick={recorder.stopRecording}>
-            ■ Stop
-          </Button>
-        ) : (
-          <Button size="sm" onClick={recorder.startRecording}>
-            ● Record
-          </Button>
-        )}
-        <Button size="sm" variant="outline" onClick={recorder.addKeyframe}>
-          + Key
-        </Button>
-        {recorder.isReplaying ? (
-          <Button size="sm" variant="outline" onClick={recorder.pauseReplay}>
-            ⏸ Pause
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={recorder.replay}
-            disabled={recorder.keyframes.length < 1}
-          >
-            ▶ Play
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={recorder.clear}
-          disabled={recorder.keyframes.length === 0}
-        >
-          Clear
-        </Button>
-        <span className="ml-auto text-xs text-muted-foreground">
-          {recorder.keyframes.length} key(s) · {recorder.duration.toFixed(2)}s
-          {recorder.isReplaying ? ` · t=${recorder.previewTime.toFixed(2)}s` : ""}
-        </span>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Pose with IK or joint controls, set keys in the Dope Sheet, and refine values in the
-        Graph Editor. Playback uses the same interpolation as scenario execution.
-      </p>
+      <MotionDock context={context} expanded />
 
-      <MotionTimeline
-        keyframes={recorder.keyframes}
-        duration={recorder.duration}
-        previewTime={recorder.previewTime}
-        onSeek={recorder.seek}
-      />
-
-      <MotionLibraryPanel keyframes={recorder.keyframes} onLoad={recorder.loadKeyframes} />
+      <MotionLibraryPanel keyframes={keyframes} onLoad={recorder.loadKeyframes} />
 
       <ScrollArea className="h-40 rounded-md border border-border/70">
-        {recorder.keyframes.length === 0 ? (
+        {keyframes.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             No keys yet. Pose the robot and click “+ Key”.
           </p>
@@ -141,7 +92,7 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
               </tr>
             </thead>
             <tbody>
-              {recorder.keyframes.map((keyframe, index) => (
+              {keyframes.map((keyframe, index) => (
                 <tr key={index} className="border-t border-border/50">
                   <td className="px-2 py-1">{index}</td>
                   <td className="px-2 py-1">
@@ -149,7 +100,7 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
                       value={keyframe.time_s}
                       min={0}
                       step={0.1}
-                      onValueChange={(value) => recorder.setKeyframeTime(index, value)}
+                      onValueChange={(value) => recorder.move(index, value)}
                       className="h-7 w-20"
                     />
                   </td>
@@ -185,7 +136,7 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
                     <button
                       type="button"
                       className="text-muted-foreground hover:text-red-500"
-                      onClick={() => recorder.removeKeyframe(index)}
+                      onClick={() => recorder.remove(index)}
                     >
                       ×
                     </button>
@@ -238,7 +189,7 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
             </select>
           </label>
         </div>
-        {recorder.usesAttach && (
+        {usesAttach && (
           <label className="space-y-1">
             <span className="text-xs text-muted-foreground">attach link (required for attach)</span>
             <select
@@ -263,9 +214,9 @@ export const WaypointRecorderPanel = ({ context }: { context: WaypointRecorderCo
             size="sm"
             variant="outline"
             onClick={() =>
-              downloadJsonDocument(recorder.document, `${scenarioName.trim() || "recording"}.waypoints.json`)
+              downloadJsonDocument(buildWaypointsDocument(keyframes), `${scenarioName.trim() || "recording"}.waypoints.json`)
             }
-            disabled={recorder.keyframes.length === 0}
+            disabled={keyframes.length === 0}
           >
             Download waypoints.json
           </Button>

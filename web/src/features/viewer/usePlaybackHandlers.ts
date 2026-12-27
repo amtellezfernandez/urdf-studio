@@ -1,8 +1,9 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { toast } from "sonner";
 import type { URDFRobot } from "urdf-loader";
 import type { AnimationFrame } from "@/features/viewer/viewer-types";
 import type { FramePlaybackOptions } from "@/shared/store/useViewerPlaybackStore";
+import { useViewerPlaybackStore } from "@/shared/store/useViewerPlaybackStore";
 import type { AnimationController } from "@/features/viewer/useAnimationController";
 import { clampFrameIndexToFrameRange } from "@/features/viewer/playbackSampling";
 import { validateAnimationFrames } from "@/features/viewer/validateAnimationFrames";
@@ -49,6 +50,10 @@ export const usePlaybackHandlers = ({
   onFrameChange,
   animationController,
 }: UsePlaybackHandlersParams) => {
+  const fallbackFramesValidationRef = useRef<{
+    frames: AnimationFrame[];
+    valid: boolean;
+  } | null>(null);
   const handleRun = useCallback(
     (forceState?: boolean) => {
       if (!reportPlayableAnimationFrameIssues(animationFrames, "Please upload a motion data file first")) {
@@ -182,16 +187,34 @@ export const usePlaybackHandlers = ({
 
   const handleSetFrame = useCallback(
     (frameIndex: number) => {
-      if (!animationFrames || animationFrames.length === 0) {
+      // Robot load resets the viewer's local frames, while sample playback is
+      // retained in the shared store. Robot identity changes clear the shared
+      // playback; validate each shared frame array only once before re-adopting.
+      let frames = animationFrames?.length ? animationFrames : null;
+      if (!frames) {
+        const sharedFrames = useViewerPlaybackStore.getState().activeFramePlayback?.frames;
+        if (sharedFrames?.length) {
+          if (fallbackFramesValidationRef.current?.frames !== sharedFrames) {
+            fallbackFramesValidationRef.current = {
+              frames: sharedFrames,
+              valid: validateAnimationFrames(sharedFrames).ok,
+            };
+          }
+          if (fallbackFramesValidationRef.current.valid) frames = sharedFrames;
+        }
+      }
+      if (!frames?.length) {
         return;
       }
+
+      if (frames !== animationFrames) setAnimationFrames(frames);
 
       setIsPlaying(false);
       onPlayingChange?.(false);
       animationController.setPaused(true);
 
-      const clampedIndex = clampFrameIndexToFrameRange(animationFrames, frameIndex);
-      const targetFrame = animationFrames[clampedIndex];
+      const clampedIndex = clampFrameIndexToFrameRange(frames, frameIndex);
+      const targetFrame = frames[clampedIndex];
 
       if (targetFrame) {
         animationController.setManualFrameTime(targetFrame.timestamp);
@@ -208,6 +231,7 @@ export const usePlaybackHandlers = ({
       onFrameChange,
       onPlayingChange,
       setCurrentFrame,
+      setAnimationFrames,
       setIsPlaying,
     ]
   );

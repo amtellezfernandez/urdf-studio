@@ -63,6 +63,7 @@ import { useCameraExportActions } from "@/app/pages/index/useCameraExportActions
 import { useUrdfExportActions } from "@/app/pages/index/useUrdfExportActions";
 import { CoreFolderUploadScreen } from "@/app/pages/index/CoreFolderUploadScreen";
 import { IndexWorldDialogs } from "@/app/pages/index/IndexWorldDialogs";
+import { useWaypointRecorder } from "@/features/scenarios/useWaypointRecorder";
 import { MotionDock } from "@/features/scenarios/MotionDock";
 import { useIndexSourceLoaders } from "@/app/pages/index/useIndexSourceLoaders";
 import {
@@ -227,7 +228,7 @@ const Index = () => {
   const clearObjects = useObjectStore((state) => state.clearObjects);
   const objects = useObjectStore((state) => state.objects);
   const removeObject = useObjectStore((state) => state.removeObject);
-  const jointValuesRef = useRef<Record<string, number>>({});
+
   const updateTrackedJoint = useObjectStore((state) => state.updateTrackedJoint);
   const githubSource = useGitHubSourceStore((state) => state.source);
   const setGitHubSource = useGitHubSourceStore((state) => state.setSource);
@@ -1800,16 +1801,35 @@ const Index = () => {
     onCameraUploadOpenChange: setIsCameraUploadOpen,
   };
 
+  const nativeJoints = useNativeRobotStructureStore(state => state.structure?.joints);
+  const activeMotionSourceIdentity = nativeRobotSource
+    ? `${nativeRobotSource.format}:${nativeRobotSource.primaryPath}`
+    : activeUrdfPath ?? (urdfFile ? urdfFile.name.replace(/^viz-/, "") : null);
+  const motionSourceIdentity = nativeRobotSource
+    ? activeMotionSourceIdentity!
+    : `URDF:${activeMotionSourceIdentity ?? ""}`;
+  const previousMotionSourceIdentity = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousMotionSourceIdentity.current;
+    if (previous !== undefined && previous !== null && previous !== activeMotionSourceIdentity) {
+      useViewerPlaybackStore.getState().clearAnimation();
+    }
+    previousMotionSourceIdentity.current = activeMotionSourceIdentity;
+  }, [activeMotionSourceIdentity]);
+  const engine = useWaypointRecorder(Boolean(nativeRobotSource), motionSourceIdentity);
+  const motionJoints = useMemo(() => nativeRobotSource ? nativeJoints ?? [] :
+    availableJoints.map(name => ({
+      name, path: name, lowerLimit: jointLimits[name]?.lower, upperLimit: jointLimits[name]?.upper,
+    })), [nativeRobotSource, nativeJoints, availableJoints, jointLimits]);
   const waypointRecorderContext = useMemo(
     () => ({
-      getJointValues: () => jointValuesRef.current,
-      setJointValues,
+      motionJoints, engine,
       buildWorldEnvelope: () => buildCurrentWorldSceneRegistryEnvelope(),
       worldObjectIds: objects.map((object) => object.id).filter((id): id is string => Boolean(id)),
       robotUrdf: vizUrdfContent ?? null,
       robotLinks: availableLinks,
     }),
-    [setJointValues, buildCurrentWorldSceneRegistryEnvelope, objects, vizUrdfContent, availableLinks]
+    [motionJoints, engine, buildCurrentWorldSceneRegistryEnvelope, objects, vizUrdfContent, availableLinks]
   );
 
   const { pageLayoutProps, viewerLayoutProps } = useIndexPageLayoutProps({
@@ -2000,7 +2020,7 @@ const Index = () => {
       FolderUploadScreen={CoreFolderUploadScreen}
     />
   );
-  jointValuesRef.current = jointValues;
+
   if (resuming && !hasEnteredWorkspace) {
     return <div className="flex min-h-screen"><LoadingScreen message="Restoring robot…" /></div>;
   }

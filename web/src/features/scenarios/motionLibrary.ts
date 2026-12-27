@@ -11,7 +11,7 @@ export type MotionClip = {
 const cloneKeyframes = (keyframes: RecordedKeyframe[]): RecordedKeyframe[] =>
   keyframes.map((keyframe) => ({ ...keyframe, joints: { ...keyframe.joints } }));
 
-const isRecordedKeyframe = (value: unknown): value is RecordedKeyframe => {
+export const isRecordedKeyframe = (value: unknown): value is RecordedKeyframe => {
   if (!value || typeof value !== "object") return false;
   const keyframe = value as { time_s?: unknown; joints?: unknown };
   return (

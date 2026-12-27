@@ -1,133 +1,70 @@
 import { useMemo } from "react";
-import { Button } from "@/shared/ui/button";
-import { MotionTimeline } from "@/features/scenarios/MotionTimeline";
-import type { WaypointRecorderContext } from "@/features/scenarios/WaypointRecorderPanel";
-import { useWaypointRecorder } from "@/features/scenarios/useWaypointRecorder";
+import { Circle, CircleDot, DiamondPlus, Pause, Play, Redo2, Undo2, Square, Trash2 } from "lucide-react";
+import { MotionTimeline } from "./MotionTimeline";
+import type { WaypointRecorderContext } from "./WaypointRecorderPanel";
+import { compileMotion, keyTime } from "./waypointRecording";
 import { useViewerPlaybackStore } from "@/shared/store/useViewerPlaybackStore";
 
 type MotionDockProps = {
-  context: WaypointRecorderContext;
+  context: Pick<WaypointRecorderContext, "engine" | "motionJoints">;
+  expanded?: boolean;
 };
 
-/**
- * Persistent DCC-style motion controls for the main robot workspace.
- * The detailed scenario/export workflow stays in Motion Studio; this dock is
- * deliberately the place where posing, keying, scrubbing and curves live.
- */
-export const MotionDock = ({ context }: MotionDockProps) => {
-  const recorder = useWaypointRecorder({
-    getJointValues: context.getJointValues,
-    setJointValues: context.setJointValues,
-  });
-  const activePlaybackFrames = useViewerPlaybackStore(
-    (state) => state.activeFramePlayback?.frames ?? null
-  );
-  const activePlaybackFrameIndex = useViewerPlaybackStore((state) => state.currentFrame);
-  const setPlaybackFrame = useViewerPlaybackStore((state) => state.setFrame);
-  const playbackKeyframes = useMemo(() => {
-    if (!activePlaybackFrames || activePlaybackFrames.length === 0) return [];
-    const stride = Math.max(1, Math.ceil(activePlaybackFrames.length / 40));
-    const sampled = activePlaybackFrames
-      .filter((_, index) => index % stride === 0)
-      .map((frame) => ({
-        time_s: frame.timestamp / 1000,
-        joints: { ...frame.joints },
-      }));
-    const last = activePlaybackFrames[activePlaybackFrames.length - 1];
-    if (sampled.at(-1)?.time_s !== last.timestamp / 1000) {
-      sampled.push({ time_s: last.timestamp / 1000, joints: { ...last.joints } });
-    }
-    return sampled;
-  }, [activePlaybackFrames]);
-  const showingPlayback = recorder.keyframes.length === 0 && playbackKeyframes.length > 0;
-  const displayedKeyframes = showingPlayback ? playbackKeyframes : recorder.keyframes;
-  const displayedDuration = showingPlayback
-    ? playbackKeyframes.at(-1)?.time_s ?? 0
-    : recorder.duration;
-  const displayedPreviewTime = showingPlayback
-    ? (activePlaybackFrames?.[activePlaybackFrameIndex]?.timestamp ?? 0) / 1000
-    : recorder.previewTime;
-  const handleTimelineSeek = (time: number) => {
-    if (!showingPlayback || !activePlaybackFrames) {
-      recorder.seek(time);
-      return;
-    }
+export const MotionDock = ({ context: { engine, motionJoints }, expanded }: MotionDockProps) => {
+  const { motion, mode, time, autoKey, canUndo, canRedo } = engine.useMotion();
+  const frames = useViewerPlaybackStore(state => state.activeFramePlayback?.frames);
+  const external = !motion.frames.length && !!frames?.length;
+  const frameIndex = useViewerPlaybackStore(state => external ? state.currentFrame : 0);
+  const sample = useMemo(() => external && frames
+    ? compileMotion(frames.map(frame => ({ time_s: keyTime(frame.timestamp / 1000), joints: frame.joints })))
+    : null, [external, frames]);
+  const seek = (t: number) => {
+    if (!sample || !frames) return engine.seek(t);
     let nearestIndex = 0;
     let nearestDistance = Number.POSITIVE_INFINITY;
-    activePlaybackFrames.forEach((frame, index) => {
-      const distance = Math.abs(frame.timestamp / 1000 - time);
+    frames.forEach((frame, index) => {
+      const distance = Math.abs(keyTime(frame.timestamp / 1000) - t);
       if (distance < nearestDistance) {
         nearestDistance = distance;
         nearestIndex = index;
       }
     });
-    setPlaybackFrame(nearestIndex);
+    useViewerPlaybackStore.getState().setFrame(nearestIndex);
   };
-
+  const recording = mode === "record";
+  const playing = mode === "play";
+  const actions = [
+    { label: recording ? "Stop recording" : "Record", Icon: recording ? Square : Circle,
+      run: recording ? engine.stop : engine.startRecording, active: recording },
+    { label: "Auto Key", Icon: CircleDot, run: engine.toggleAuto, active: autoKey, disabled: recording || external },
+    { label: "Insert or replace pose key", Icon: DiamondPlus, run: engine.addKeyframe, disabled: recording },
+    { label: playing ? "Pause" : "Play", Icon: playing ? Pause : Play,
+      run: playing ? engine.stop : engine.replay, disabled: !motion.frames.length || recording },
+    { label: "Undo motion", Icon: Undo2, run: engine.undo, disabled: !canUndo },
+    { label: "Redo motion", Icon: Redo2, run: engine.redo, disabled: !canRedo },
+    { label: "Clear motion", Icon: Trash2, run: engine.clear, disabled: !motion.frames.length },
+  ];
   return (
-    <section
-      className="h-[244px] shrink-0 border-t border-border/70 bg-background px-3 py-2 shadow-[0_-10px_22px_-22px_hsl(var(--foreground))]"
-      aria-label="Motion dock"
-    >
-      <div className="mx-auto flex h-full max-w-[96rem] flex-col gap-2">
-        <div className="flex min-h-7 items-center gap-2">
-          <span className="mr-1 text-xs font-semibold uppercase tracking-[0.12em] text-foreground">
-            Motion
-          </span>
-          {showingPlayback ? (
-            <span className="rounded border border-border/70 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-              Sample playback
-            </span>
-          ) : null}
-          {recorder.isRecording ? (
-            <Button size="sm" variant="destructive" onClick={recorder.stopRecording}>
-              ■ Stop
-            </Button>
-          ) : (
-            <Button size="sm" onClick={recorder.startRecording}>
-              ● Record
-            </Button>
-          )}
-          <Button size="sm" variant="outline" onClick={recorder.addKeyframe}>
-            + Key
-          </Button>
-          {recorder.isReplaying ? (
-            <Button size="sm" variant="outline" onClick={recorder.pauseReplay}>
-              ⏸ Pause
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={recorder.replay}
-              disabled={recorder.keyframes.length < 1}
-            >
-              ▶ Play
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={recorder.clear}
-            disabled={recorder.keyframes.length === 0}
-          >
-            Clear
-          </Button>
-          <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-            {showingPlayback
-              ? `${activePlaybackFrames?.length ?? 0} frames · ${displayedDuration.toFixed(2)}s`
-              : `${recorder.keyframes.length} keys · ${recorder.duration.toFixed(2)}s`}
+    <section className={expanded ? "space-y-2" : "h-[244px] shrink-0 border-t bg-background p-2"} aria-label="Motion dock">
+      <div className="mx-auto flex h-full max-w-[96rem] flex-col gap-1">
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap text-xs">
+          {actions.map(({ label, Icon, run, disabled, active }) => (
+            <button type="button" key={label} aria-label={label} title={label} disabled={disabled}
+              aria-pressed={active} onClick={run}
+              className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 hover:bg-muted disabled:opacity-30 aria-pressed:bg-red-500/20 aria-pressed:text-red-400">
+              <Icon size={15} />
+              {Icon === DiamondPlus ? "Key" : Icon === CircleDot ? "Auto" : null}
+            </button>
+          ))}
+          <span className="ml-auto pr-1 text-[11px] tabular-nums text-muted-foreground">
+            {sample ? `${frames?.length} frames` : `${motion.frames.length} keys`}
           </span>
         </div>
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <MotionTimeline
-            keyframes={displayedKeyframes}
-            duration={displayedDuration}
-            previewTime={displayedPreviewTime}
-            onSeek={handleTimelineSeek}
-            curveLabel={showingPlayback ? "sample joints" : undefined}
-            compact
-          />
+        <div className="min-h-0 flex-1">
+          <MotionTimeline motion={sample ?? motion} joints={motionJoints}
+            previewTime={sample ? keyTime((frames?.[frameIndex]?.timestamp ?? 0) / 1000) : time}
+            onSeek={seek} editor={sample || recording ? undefined : engine}
+            compact={!expanded} />
         </div>
       </div>
     </section>

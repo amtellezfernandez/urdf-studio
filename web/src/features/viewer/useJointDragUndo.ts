@@ -19,10 +19,26 @@ function restoreHistory(saved?: JointDragHistory): JointDragHistory {
 }
 
 type RecordDrag = (joint: string, before: number, after: number) => void;
+type CompletedDragListener = (joint: string, before: number, after: number) => void;
 
 // The sidebar and viewer are siblings. Route completed gestures to the active
 // viewer for this store without sharing history between robot sessions.
 const recorders = new WeakMap<object, RecordDrag>();
+const completedListeners = new WeakMap<object, Set<CompletedDragListener>>();
+
+export function subscribeCompletedJointDrag(store: object, listener: CompletedDragListener) {
+  let listeners = completedListeners.get(store);
+  if (!listeners) completedListeners.set(store, listeners = new Set());
+  listeners.add(listener);
+  return () => {
+    listeners!.delete(listener);
+    if (!listeners!.size) completedListeners.delete(store);
+  };
+}
+
+function notifyCompletedDrag(store: object, joint: string, before: number, after: number) {
+  completedListeners.get(store)?.forEach(listener => listener(joint, before, after));
+}
 
 export function recordSidebarDrag(store: object, joint: string, before: number, after: number) {
   recorders.get(store)?.(joint, before, after);
@@ -67,7 +83,8 @@ export function useJointDragUndo(
     if (history.current.length > MAX_DRAGS) history.current.shift();
     cursor.current = history.current.length;
     publish();
-  }, [publish]);
+    notifyCompletedDrag(store, joint, before, after);
+  }, [publish, store]);
 
   useEffect(() => {
     if (!source) return;
