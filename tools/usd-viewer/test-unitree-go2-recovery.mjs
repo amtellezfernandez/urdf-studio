@@ -95,15 +95,12 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
   const edited = await settled();
   assert.notDeepEqual(edited.frame, original.frame);
   await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText("URDF · go2_description.urdf", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
   const recovered = await settled();
   assert.deepEqual(recovered.meshes, original.meshes);
   assert.ok(recovered.frame.every((value, i) => Math.abs(value - edited.frame[i]) < 0.001));
   console.log("Recovered", recovered.angle, "rad on", joint, "with meshes on", Object.keys(recovered.meshes).length, "links");
 
-  await page.reload();
+  await page.getByRole("link", { name: "Go to home page" }).click();
   const a1 = await importRobot(a1Path);
   // A1 also renders two boxes and four foot spheres alongside its 13 DAE links.
   assert.equal(Object.keys(a1.meshes).length, 19);
@@ -116,6 +113,7 @@ test("Unitree Go2 recovers its pose and switching between Go2 and A1 restores ea
     [go2Recent, a1Recent, path, original],
     [a1Recent, go2Recent, a1Path, a1],
   ]) {
+    await page.getByRole("link", { name: "Go to home page" }).click();
     await page.reload();
     await page.getByText("Recent Robot Sources", { exact: true }).waitFor();
     await expect(recent).toHaveCount(1);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { clearDraft, readDraft, storeDraft } from "@/app/pages/index/robotDraftStorage";
+import { clearDraft, readDraft, storeDraft, rememberDraft } from "@/app/pages/index/robotDraftStorage";
+import { saveConvertedUrdf } from "./useNativeRobotDraft";
 import { useJointStore } from "@/shared/store/useJointStore";
 import type { LoadUrdfTextOptions } from "@/features/urdf/loader/urdfLoaderTypes";
 
@@ -21,6 +22,8 @@ type LocalUrdfDraft = LoadUrdfTextOptions & {
 
 type LocalUrdfDraftParams = LoadUrdfTextOptions & {
   enabled: boolean;
+  converted: boolean;
+  convertedCheckpoint?: UrdfCheckpoint;
   hasEnteredWorkspace: boolean;
   content: string;
   loadRevision: number;
@@ -30,19 +33,22 @@ type LocalUrdfDraftParams = LoadUrdfTextOptions & {
 };
 
 export function useLocalUrdfDraft({
-  enabled, hasEnteredWorkspace, content, filename, activePath, basePath,
+  enabled, converted, convertedCheckpoint, hasEnteredWorkspace, content, filename, activePath, basePath,
   meshFiles, packageRoots, urdfDocuments, loadUrdfText, loadRevision, selectedJoint, onRecoverPose,
 }: LocalUrdfDraftParams) {
+  const [ready, setReady] = useState(false);
   const [draft, setDraft] = useState<LocalUrdfDraft | null>(null);
+  const lastSnapshot = useRef<string | undefined>(undefined);
   const timer = useRef<number | undefined>(undefined);
   const draftId = useRef<string | undefined>(undefined);
   const checkpoint = useRef<UrdfCheckpoint | undefined>(undefined);
   const recovering = useRef(false);
   const selection = useRef(selectedJoint);
-  const savePose = useCallback((values: Record<string, number>) => {
+  const savePose = useCallback(() => {
+    const { jointValues: values, dragHistory } = useJointStore.getState();
     try {
       localStorage.setItem(POSE_KEY, JSON.stringify({
-        draftId: draftId.current, values, selectedJoint: selection.current,
+        draftId: draftId.current, values, dragHistory, selectedJoint: selection.current,
       }));
     } catch {
       toast.error("Browser storage could not save the URDF pose.");
@@ -51,20 +57,23 @@ export function useLocalUrdfDraft({
 
   useEffect(() => {
     if (!enabled) return;
-    if (!recovering.current) checkpoint.current = undefined;
+    if (!recovering.current) {
+      checkpoint.current = convertedCheckpoint;
+      if (!converted) useJointStore.setState({ dragHistory: undefined });
+    }
     recovering.current = false;
     const id = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
     draftId.current = id;
     // Keep rapid joint updates independent of the much larger mesh snapshot.
     return useJointStore.subscribe((state, previous) => {
-      if (state.jointValues === previous.jointValues) return;
-      savePose(state.jointValues);
+      if (state.jointValues === previous.jointValues && state.dragHistory === previous.dragHistory) return;
+      savePose();
     });
   }, [enabled, loadRevision, savePose]);
 
   useEffect(() => {
     selection.current = selectedJoint;
-    if (enabled) savePose(useJointStore.getState().jointValues);
+    if (enabled) savePose();
   }, [enabled, selectedJoint, savePose]);
 
   useEffect(() => {
@@ -74,7 +83,9 @@ export function useLocalUrdfDraft({
     }
     let cancelled = false;
     void readDraft<LocalUrdfDraft>(DRAFT_KEY).then((saved) => {
-      if (!cancelled && saved?.content?.trim()) setDraft(saved);
+      if (cancelled) return;
+      if (saved?.content?.trim()) setDraft(saved);
+      setReady(true);
     });
     return () => { cancelled = true; };
   }, [hasEnteredWorkspace]);
@@ -84,15 +95,22 @@ export function useLocalUrdfDraft({
     window.clearTimeout(timer.current);
     // Keep the text, original path and all mesh aliases in a single transaction.
     const id = draftId.current;
-    await storeDraft(DRAFT_KEY, {
+    const jointValues = useJointStore.getState().jointValues;
+    if (converted) {
+      await saveConvertedUrdf({ filename, urdf, meshFiles: meshFiles ?? {}, jointValues,
+        checkpoint: manual ?? checkpoint.current }, id);
+    } else await storeDraft(DRAFT_KEY, {
       checkpoint: manual ?? checkpoint.current,
       content: urdf, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments,
       draftId: id,
-      jointValues: useJointStore.getState().jointValues,
+      jointValues,
       savedAt: new Date().toISOString(),
     });
-    if (manual && id === draftId.current) checkpoint.current = manual;
-  }, [enabled, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments]);
+    if (id && id === draftId.current) {
+      rememberDraft(converted ? "source" : DRAFT_KEY, id);
+      if (manual) checkpoint.current = manual;
+    }
+  }, [enabled, converted, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments]);
 
   useEffect(() => {
     if (!enabled || !content.trim()) return;
@@ -102,7 +120,12 @@ export function useLocalUrdfDraft({
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flush();
     };
-    timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
+    if (lastSnapshot.current !== draftId.current) {
+      lastSnapshot.current = draftId.current;
+      flush();
+    } else {
+      timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
+    }
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
@@ -117,10 +140,12 @@ export function useLocalUrdfDraft({
     const { content, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments } = draft;
     let values = draft.jointValues;
     let joint = null;
+    useJointStore.setState({ dragHistory: undefined });
     try {
       const pose = JSON.parse(localStorage.getItem(POSE_KEY) ?? "null");
       if (draft.draftId && pose?.draftId === draft.draftId && pose.values) {
         values = pose.values;
+        useJointStore.setState({ dragHistory: pose.dragHistory });
         if (typeof pose.selectedJoint === "string") joint = pose.selectedJoint;
       }
     } catch { /* The full draft includes the pose at the last snapshot. */ }
@@ -143,9 +168,9 @@ export function useLocalUrdfDraft({
   };
 
   return {
-    save,
+    save, ready,
     recovery: draft ? {
-      label: draft.filename, format: "URDF" as const, savedAt: draft.savedAt,
+      draftId: draft.draftId, label: draft.filename, format: "URDF" as const, savedAt: draft.savedAt,
       onRecover: recover, onDiscard: discard,
     } : undefined,
   };

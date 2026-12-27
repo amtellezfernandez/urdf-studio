@@ -40,9 +40,6 @@ write_overlapping_robot(Path(sys.argv[1]), ${subdivisions}, ${size})
   await page.getByRole("menuitem", { name: "Save", exact: true }).click();
   await page.getByText("Changes saved", { exact: true }).first().waitFor();
   await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText("URDF · painted.urdf", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
   await page.getByRole("button", { name: "Close URDF editor" }).click();
   assert.deepEqual(await waitForDetail(page), first);
   await page.getByRole("button", { name: "File", exact: true }).click();

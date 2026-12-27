@@ -157,9 +157,6 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
   };
   const recover = async saved => {
     await page.reload();
-    await page.getByRole("button", { name: "Review", exact: true }).click({ timeout: 15000 });
-    await page.getByText("MJCF · g1_dual_arm.xml", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Recover", exact: true }).click();
     await expect.poll(() => canvas.evaluate(() => window.rendered.size), { timeout: 60000 }).toBe(22);
     await expect(slider).toBeVisible({ timeout: 30000 });
     await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(saved.shoulder, 5);
@@ -241,7 +238,7 @@ test("G1 dual arm renders all 22 distinct meshes from GitHub", async t => {
       await writeFile(dest, Buffer.from(encoded, "base64"));
     }
   }
-  await page.reload();
+  await page.getByRole("link", { name: "Go to home page" }).click();
   await page.getByLabel("Select robot simulation files folder").setInputFiles(folder);
   await page.getByRole("button", { name: "Load Setup" }).click();
   await expect.poll(() => canvas.evaluate(() => window.rendered.size), { timeout: 60000 }).toBe(22);

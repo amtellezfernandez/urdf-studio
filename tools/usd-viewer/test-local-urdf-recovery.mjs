@@ -92,9 +92,6 @@ function assertFrame(actual, expected, label) {
 
 async function reloadDraft(page, vertices, expected) {
   await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText("URDF · arm.urdf", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
   await expect.poll(() => renderedMesh(page, "edited_base"), { timeout: 30000 }).toEqual(vertices);
   const recovered = await settledPose(page, expected.shoulder, expected.elbow);
   for (const key of ["rendered", "arm", "forearm", "elbowFrame"]) {
@@ -166,6 +163,15 @@ endsolid plate`);
     const current = await pose(page);
     return current.rendered.map(value => Math.round(value * 1000));
   });
+  const slider = page.getByRole("slider", { name: "Move shoulder" });
+  const shifted = Number(await slider.getAttribute("aria-valuenow"));
+  await page.reload();
+  await expect(slider).toBeVisible({ timeout: 30000 });
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(shifted, 6);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(0.45, 6);
+  await page.keyboard.press("Control+y");
+  await expect.poll(async () => Number(await slider.getAttribute("aria-valuenow"))).toBeCloseTo(shifted, 6);
   await moveJoint(page, "shoulder", 1.1);
   const updated = await settledPose(page, 1.1, -0.7);
   assertFrame(updated.elbowFrame, recovered.elbowFrame, "Elbow relative to the arm");
@@ -180,7 +186,7 @@ endsolid plate`);
   const usdFolder = await mkdtemp(join(tmpdir(), "native-usd-"));
   t.after(() => rm(usdFolder, { recursive: true, force: true }));
   await copyFile(new URL("./fixtures/sibling-arm.usda", import.meta.url), join(usdFolder, "arm.usda"));
-  await page.reload();
+  await page.getByRole("link", { name: "Go to home page" }).click();
   await page.getByLabel("Select robot simulation files folder").setInputFiles(usdFolder);
   await page.getByRole("button", { name: "Load Setup" }).click();
   await page.getByRole("button", { name: "Convert to URDF", exact: true }).waitFor();
@@ -188,6 +194,7 @@ endsolid plate`);
     const { readDraft } = await import("/src/app/pages/index/robotDraftStorage.ts");
     return (await readDraft("source"))?.format;
   })).toBe("USD");
+  await page.getByRole("link", { name: "Go to home page" }).click();
   await page.reload();
   await page.getByRole("button", { name: "Review", exact: true }).click();
   const usd = page.getByText("USD · arm.usda", { exact: true });

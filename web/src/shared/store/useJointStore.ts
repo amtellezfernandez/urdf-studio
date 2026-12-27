@@ -1,4 +1,5 @@
 import { limitJointDelta } from "../../../public/jointMotion.js";
+import type { JointDragHistory } from "@/features/viewer/useJointDragUndo";
 import { create } from "zustand";
 import { clampNumberToMin, isFinitePositiveNumber } from "@/shared/lib/numeric";
 
@@ -37,6 +38,8 @@ interface NodeState {
 }
 
 interface JointStore {
+  dragHistory?: JointDragHistory;
+  setDragHistory: (dragHistory: JointDragHistory) => void;
   sliderDragging: boolean;
   jointValues: JointValues;
   initialJointValues: JointValues;
@@ -93,6 +96,7 @@ const resolveEffectiveMaxVelocity = (state: JointStore, jointName: string): numb
 };
 
 export const useJointStore = create<JointStore>((set, get) => ({
+  setDragHistory: (dragHistory) => set({ dragHistory }),
   sliderDragging: false,
   jointValues: {},
   initialJointValues: {},

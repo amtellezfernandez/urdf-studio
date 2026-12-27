@@ -141,9 +141,6 @@ async function checkRecovery(t, robot) {
   await page.getByRole("menuitem", { name: "Save", exact: true }).click();
   await page.getByText("Changes saved", { exact: true }).first().waitFor();
   await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText(`URDF · ${robot}.urdf`, { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
   await page.getByRole("button", { name: "Close URDF editor" }).click();
   await expect.poll(() => renderedPaint(page), { timeout: 45000 }).toEqual(first);
   await checkViewport(page, split);

@@ -1,3 +1,5 @@
+import { draftToResume, rememberHome } from "./index/robotDraftStorage";
+import { LoadingScreen } from "@/features/layout/page/LoadingScreen";
 import { saveConvertedUrdf, useNativeRobotDraft, type ConvertedUrdf } from "@/app/pages/index/useNativeRobotDraft";
 import { useLocalUrdfDraft, type UrdfCheckpoint } from "@/app/pages/index/useLocalUrdfDraft";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
@@ -314,16 +316,19 @@ const Index = () => {
     loadUrdfText(source.urdf, { filename: source.filename, meshFiles: source.meshFiles });
     recoveredCheckpoint.current = source.checkpoint;
     pendingPose.current = source.jointValues;
+    setJointValues(source.jointValues);
     convertedWorkspace.current = true;
     setNativeRobotSource(null);
     setHasWorldOnlyContent(false);
     setShowUrdfEditor(true);
-  }, [loadUrdfText]);
+  }, [loadUrdfText, setJointValues]);
   const [scenariosDialogOpen, setScenariosDialogOpen] = useState(false);
   const [waypointRecorderOpen, setWaypointRecorderOpen] = useState(false);
   const hasEnteredWorkspace = hasLoadedFiles || hasWorldOnlyContent;
-  const { recovery: localDraftRecovery, save: saveLocalDraft } = useLocalUrdfDraft({
-    enabled: hasLoadedFiles && !convertedWorkspace.current && !nativeRobotSource && !thumbnailMode && !DEMO_MODE,
+  const { recovery: localDraftRecovery, save: saveLocalDraft, ready: localReady } = useLocalUrdfDraft({
+    converted: convertedWorkspace.current,
+    convertedCheckpoint: convertedWorkspace.current ? recoveredCheckpoint.current : undefined,
+    enabled: hasLoadedFiles && !nativeRobotSource && !thumbnailMode && !DEMO_MODE,
     hasEnteredWorkspace,
     content: vizUrdfContent,
     loadRevision: urdfLoadRevision,
@@ -343,7 +348,7 @@ const Index = () => {
     loadUrdfText,
   });
   const {
-    saveNative, revertNative, canRevertNative,
+    saveNative, revertNative, canRevertNative, ready: nativeReady,
     discardNativeRobotDraft,
     recoverNativeRobot,
     recoveryDraft: nativeRecoveryDraft,
@@ -354,6 +359,26 @@ const Index = () => {
     setHasWorldOnlyContent,
     setNativeRobotSource,
   });
+  const [resuming, setResuming] = useState(() => {
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    return navigation?.type === "reload" && !DEMO_MODE && !thumbnailMode &&
+      !hasExplicitWorldImport && !hasExplicitWorldLayoutImport && !iluSessionParam && !iluAssemblyParam && !initialCollaborationSession;
+  });
+  useEffect(() => {
+    if (!resuming || (!hasEnteredWorkspace && (!localReady || !nativeReady))) return;
+    const timer = window.setTimeout(() => {
+      setResuming(false);
+      if (hasEnteredWorkspace) return;
+      const target = draftToResume(localDraftRecovery, nativeRecoveryDraft);
+      try {
+        if (target === "local") localDraftRecovery?.onRecover();
+        if (target === "native") recoverNativeRobot();
+      } catch {
+        toast.error("Could not reopen the robot. Review your saved drafts to recover it.");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [resuming, hasEnteredWorkspace, localReady, nativeReady, localDraftRecovery, nativeRecoveryDraft, recoverNativeRobot]);
   const handleOpenWorldOnlyWorkspace = useCallback(() => {
     setHasWorldOnlyContent(true);
   }, []);
@@ -581,30 +606,18 @@ const Index = () => {
     () => Boolean(savedVizUrdfContent && (savedPose || savedVizUrdfContent !== vizUrdfContent)),
     [savedVizUrdfContent, vizUrdfContent, savedPose],
   );
-  const saveWorkspace = useCallback(async (content: string, manual = true) => {
+  const saveWorkspace = useCallback(async (content: string) => {
     const jointValues = pendingPose.current ?? useJointStore.getState().jointValues;
-    const checkpoint = manual ? { content, jointValues } : undefined;
     try {
-      if (convertedWorkspace.current && urdfFile) {
-        await saveConvertedUrdf({
-          filename: activeUrdfPath || urdfFile.name,
-          urdf: content,
-          meshFiles,
-          jointValues,
-          checkpoint: checkpoint ?? (savedPose ? { content: savedVizUrdfContent, jointValues: savedPose } : undefined),
-        });
-      } else {
-        await saveLocalDraft(content, checkpoint);
-      }
+      await saveLocalDraft(content, { content, jointValues });
     } catch {
       toast.error("Could not save this URDF and its meshes in browser storage.");
       return;
     }
-    if (!manual) return;
     setSavedPose(jointValues);
     setSavedVizUrdfContent(content);
     toast.success("Changes saved");
-  }, [activeUrdfPath, meshFiles, saveLocalDraft, setSavedVizUrdfContent, urdfFile, savedPose, savedVizUrdfContent]);
+  }, [saveLocalDraft, setSavedVizUrdfContent]);
   const handleSave = useCallback(() => {
     if (nativeRobotSource) {
       void saveNative().then(() => toast.success("Changes saved"))
@@ -1485,6 +1498,9 @@ const Index = () => {
 
   const worldHubEnabled = isWorldHubConfigured();
   const handleGoHome = useCallback(() => {
+    rememberHome();
+    setNativeRobotSource(null);
+    setHasWorldOnlyContent(false);
     convertedWorkspace.current = false;
     pendingPose.current = null;
     resetLoadedUrdf();
@@ -1826,7 +1842,6 @@ const Index = () => {
     onVizUrdfChange: (content: string) => {
       if (convertedWorkspace.current) {
         pendingPose.current = useJointStore.getState().jointValues;
-        void saveWorkspace(content, false);
       }
       handleVizUrdfChange(content);
     },
@@ -1986,6 +2001,9 @@ const Index = () => {
     />
   );
   jointValuesRef.current = jointValues;
+  if (resuming && !hasEnteredWorkspace) {
+    return <div className="flex min-h-screen"><LoadingScreen message="Restoring robot…" /></div>;
+  }
   if (!hasEnteredWorkspace || thumbnailMode) {
     return gatedModeView;
   }

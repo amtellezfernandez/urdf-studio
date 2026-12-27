@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useJointStore } from "@/shared/store/useJointStore";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
-import { clearDraft, readDraft, storeDraft } from "@/app/pages/index/robotDraftStorage";
+import { clearDraft, readDraft, storeDraft, rememberDraft } from "@/app/pages/index/robotDraftStorage";
 import { toast } from "sonner";
 import type { NativeRobotSource } from "@/features/layout/page/NativeRobotViewer";
 import type { UrdfCheckpoint } from "./useLocalUrdfDraft";
@@ -36,8 +37,9 @@ type StoredNativeDraft = {
   savedAt: string;
 };
 
-export const saveConvertedUrdf = (source: ConvertedUrdf) => storeDraft(NATIVE_DRAFT_STORAGE.draftKey, {
+export const saveConvertedUrdf = (source: ConvertedUrdf, draftId?: string) => storeDraft(NATIVE_DRAFT_STORAGE.draftKey, {
   format: "URDF",
+  draftId,
   primaryPath: source.filename,
   label: source.filename,
   urdf: source.urdf,
@@ -101,23 +103,23 @@ export const useNativeRobotDraft = ({
 }: UseNativeRobotDraftParams) => {
   const [checkpoint, setCheckpoint] = useState<NativeCheckpoint>();
   const active = useRef<{ source: NativeRobotSource; id: string } | null>(null);
-  const restored = useRef<NativeCheckpoint | undefined>(undefined);
-  const promptShownRef = useRef(false);
+  const restored = useRef<{ source: NativeRobotSource; checkpoint?: NativeCheckpoint } | null>(null);
+  const [ready, setReady] = useState(false);
   const [recoveryDraft, setRecoveryDraft] = useState<StoredNativeDraft | null>(null);
 
   useEffect(() => {
-    if (hasEnteredWorkspace || nativeRobotSource || promptShownRef.current) return;
-    promptShownRef.current = true;
+    if (hasEnteredWorkspace || nativeRobotSource) {
+      setRecoveryDraft(null);
+      return;
+    }
+    let cancelled = false;
     void readDraft<StoredNativeDraft>(NATIVE_DRAFT_STORAGE.draftKey).then((draft) => {
-      if (!draft || hasEnteredWorkspace) return;
+      if (cancelled) return;
       setRecoveryDraft(draft);
+      setReady(true);
     });
-  }, [hasEnteredWorkspace, nativeRobotSource, setHasWorldOnlyContent, setNativeRobotSource]);
-
-  useEffect(() => {
-    if (!hasEnteredWorkspace) return;
-    setRecoveryDraft(null);
-  }, [hasEnteredWorkspace]);
+    return () => { cancelled = true; };
+  }, [hasEnteredWorkspace, nativeRobotSource]);
 
   useEffect(() => {
     if (!nativeRobotSource) {
@@ -126,12 +128,15 @@ export const useNativeRobotDraft = ({
       return;
     }
     const draftId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
-    const saved = restored.current;
-    restored.current = undefined;
+    // Strict Mode can replay this effect for the same source.
+    const saved = restored.current?.source === nativeRobotSource ? restored.current.checkpoint : undefined;
+    if (restored.current?.source !== nativeRobotSource) restored.current = null;
     setCheckpoint(saved);
     active.current = { source: nativeRobotSource, id: draftId };
     const { format } = nativeRobotSource;
-    void writeDraft(nativeRobotSource, draftId, saved).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
+    void writeDraft(nativeRobotSource, draftId, saved).then(() => {
+      if (active.current?.id === draftId) rememberDraft(NATIVE_DRAFT_STORAGE.draftKey, draftId);
+    }).catch(() => toast.error(`Browser storage could not save the ${format} source.`));
     return useNativeRobotStructureStore.subscribe((state, previous) => {
       if (!state.structure || (state.jointValues === previous.jointValues && state.selectedPath === previous.selectedPath && state.jointEdits === previous.jointEdits && state.dragHistory === previous.dragHistory)) return;
       try {
@@ -152,11 +157,20 @@ export const useNativeRobotDraft = ({
         toast.error("The saved URDF is missing its robot description.");
         return;
       }
+      let jointValues = recoveryDraft.jointValues ?? {};
+      useJointStore.setState({ dragHistory: undefined });
+      try {
+        const pose = JSON.parse(localStorage.getItem("urdfstudio-local-urdf-pose") ?? "null");
+        if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId && pose.values) {
+          jointValues = pose.values;
+          useJointStore.setState({ dragHistory: pose.dragHistory });
+        }
+      } catch { /* Use the snapshot pose. */ }
       onRecoverUrdf({
         filename: recoveryDraft.label,
         urdf: recoveryDraft.urdf,
         meshFiles: Object.fromEntries(recoveryDraft.files.map(({ path, blob }) => [path, blob])),
-        jointValues: recoveryDraft.jointValues ?? {},
+        jointValues,
         checkpoint: recoveryDraft.urdfCheckpoint,
       });
       setRecoveryDraft(null);
@@ -172,7 +186,7 @@ export const useNativeRobotDraft = ({
         source.dragHistory = pose.dragHistory;
       }
     } catch { /* Older drafts carry the pose in IndexedDB. */ }
-    restored.current = recoveryDraft.checkpoint;
+    restored.current = { source, checkpoint: recoveryDraft.checkpoint };
     setNativeRobotSource(source);
     setHasWorldOnlyContent(true);
     setRecoveryDraft(null);
@@ -196,23 +210,24 @@ export const useNativeRobotDraft = ({
   const revertNative = () => {
     if (!nativeRobotSource || !checkpoint) return;
     // Reload the original model so edits made since Save cannot survive in the viewer.
-    restored.current = checkpoint;
-    setNativeRobotSource({
+    const source = {
       ...nativeRobotSource,
       ...checkpoint,
       dragHistory: undefined,
       viewerRevision: (nativeRobotSource.viewerRevision ?? 0) + 1,
-    });
+    };
+    restored.current = { source, checkpoint };
+    setNativeRobotSource(source);
   };
 
   return {
-    saveNative,
+    saveNative, ready,
     revertNative,
     canRevertNative: Boolean(checkpoint),
     discardNativeRobotDraft,
     recoverNativeRobot,
     recoveryDraft: recoveryDraft
-      ? { label: recoveryDraft.label, savedAt: recoveryDraft.savedAt, format: recoveryDraft.format }
+      ? { draftId: recoveryDraft.draftId, label: recoveryDraft.label, savedAt: recoveryDraft.savedAt, format: recoveryDraft.format }
       : null,
   };
 };

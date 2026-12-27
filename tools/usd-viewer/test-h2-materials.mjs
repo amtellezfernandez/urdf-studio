@@ -143,9 +143,6 @@ test("H2 Plus loads from GitHub with its embedded pelvis materials", async t => 
   });
   const recover = async saved => {
     await page.reload();
-    await page.getByRole("button", { name: "Review", exact: true }).click();
-    await page.getByText("URDF · H2_Plus.urdf", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Recover", exact: true }).click();
     await expect(page.getByText("Links (98)", { exact: true }).first()).toBeVisible({ timeout: 60000 });
     await expect(slider).toBeVisible({ timeout: 30000 });
     await expect.poll(wristPose, { timeout: 90000 }).toEqual(saved);

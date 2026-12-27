@@ -121,8 +121,6 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   await expect.poll(async () => error((await frame.evaluate(readPose)).elbow, edited.elbow)).toBeGreaterThan(0.01);
   const latest = await frame.evaluate(readPose);
   await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
   const recoveredViewer = await page.locator('iframe[src*="usd-viewer"]').elementHandle();
   const recoveredFrame = await recoveredViewer.contentFrame();
   await expect.poll(async () => {

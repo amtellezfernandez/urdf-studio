@@ -1637,7 +1637,8 @@ export const Viewer3D = ({
     (state) => state.replaceObjectsBySource,
   );
   const selectedObjectId = useObjectStore((state) => state.selectedObjectId);
-  const { record: recordJointDrag } = useJointDragUndo(robot, useJointStore, (name, before, after) => {
+  const savedDragHistory = useMemo(() => robot ? useJointStore.getState().dragHistory : undefined, [robot]);
+  const { record: recordJointDrag, restoreSavedHistory } = useJointDragUndo(robot, useJointStore, (name, before, after) => {
     const joint = robot?.joints[name];
     if (!robot || !joint || readOnlyMode || isPlaying || isDraggingJoint || selectedObjectId ||
         useJointStore.getState().jointValues[name] !== after) return false;
@@ -1648,7 +1649,10 @@ export const Viewer3D = ({
     else setStoreJointValue(name, before, { enforceVelocity: false });
     onJointSelect?.(name);
     return true;
-  });
+  }, savedDragHistory, useJointStore.getState().setDragHistory);
+  useEffect(() => {
+    if (robot) restoreSavedHistory();
+  }, [robot, restoreSavedHistory]);
   const objectEditMode = useObjectStore((state) => state.editMode);
   const visibleCameraConfigs = useMemo(
     () =>

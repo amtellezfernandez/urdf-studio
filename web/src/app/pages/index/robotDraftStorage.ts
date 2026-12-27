@@ -1,3 +1,24 @@
+import { readBrowserStorageItem, writeBrowserStorageItem } from "@/shared/lib/browserStorage";
+
+const ACTIVE_DRAFT = "urdfstudio-active-robot";
+export const rememberDraft = (key: string, id: string) =>
+  writeBrowserStorageItem(ACTIVE_DRAFT, key + ":" + id, "session");
+export const rememberHome = () => writeBrowserStorageItem(ACTIVE_DRAFT, "home", "session");
+
+// A reload should resume the robot from this tab. Older sessions have only timestamps.
+export function draftToResume(local?: DraftInfo, native?: DraftInfo) {
+  const active = readBrowserStorageItem(ACTIVE_DRAFT, "session");
+  if (active) {
+    if (local?.draftId && active === "local-urdf:" + local.draftId) return "local";
+    if (native?.draftId && active === "source:" + native.draftId) return "native";
+    return null;
+  }
+  if (!local) return native ? "native" : null;
+  return native && native.savedAt > local.savedAt ? "native" : "local";
+}
+
+type DraftInfo = { savedAt: string; draftId?: string };
+
 const DATABASE_NAME = "urdfstudio-native-drafts";
 const STORE_NAME = "latest";
 

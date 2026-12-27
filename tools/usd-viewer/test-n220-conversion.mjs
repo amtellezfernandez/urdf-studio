@@ -200,10 +200,7 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   await page.getByText("Changes saved", { exact: true }).first().waitFor();
   assert.deepEqual((await savedMeshes(page)).pose, pose);
   await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByText("URDF · n-220-27.urdf", { exact: true }).waitFor();
   const recoveredPreflight = waitForPreflight(page);
-  await page.getByRole("button", { name: "Recover", exact: true }).click();
   await expect.poll(() => loadedPose(page), { timeout: 45000 }).toEqual(pose);
   await edit.click();
   assert.match(await text.inputValue(), /<link name="tool_flange"/);
