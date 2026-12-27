@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createJointDrag } from "../../../public/jointMotion.js";
 import { useJointStore } from "./useJointStore";
 
 const TEST_JOINT_STORE_POSES = {
@@ -130,5 +131,40 @@ describe("useJointStore velocity limiting", () => {
     expect(useJointStore.getState().getActiveDataZeroJointValues()).toEqual({
       shoulder: TEST_JOINT_STORE_POSES.liveShoulderRad,
     });
+  });
+});
+
+
+describe("joint drag velocity", () => {
+  it("limits a jump, follows a held target, reverses and stops on release", () => {
+    let now = 1000;
+    let frame: (() => void) | undefined;
+    const values: number[] = [];
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("requestAnimationFrame", (callback: () => void) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+    try {
+      const drag = createJointDrag(0.5, 1.25, (value: number) => values.push(value));
+      now += 20;
+      drag.move(1.3);
+      expect(values.at(-1)).toBeCloseTo(0.525);
+      now += 40;
+      frame!();
+      expect(values.at(-1)).toBeCloseTo(0.575);
+      drag.move(-1.2);
+      now += 40;
+      frame!();
+      expect(values.at(-1)).toBeCloseTo(0.525);
+      drag.stop();
+      expect(frame).toBeUndefined();
+      drag.move(-1.2);
+      expect(values).toHaveLength(3);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

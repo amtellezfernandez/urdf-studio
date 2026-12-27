@@ -1,3 +1,4 @@
+import { checkLimitedDrag } from "./workspace-actions.mjs";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
@@ -126,6 +127,13 @@ test("joint edits survive viewer startup, dragging, unit changes and switching r
   await position.press("Enter");
   await position.press("ArrowUp");
   await expect(position).toHaveValue("0.251");
+  const dismiss = page.getByRole("button", { name: "Dismiss load issues" });
+  if (await dismiss.isVisible()) await dismiss.click();
+  const slide = page.getByRole("slider", { name: "Move slide" });
+  const track = await slide.boundingBox();
+  await page.mouse.move(track.x + track.width * 0.6255, track.y + track.height / 2);
+  await checkLimitedDrag(page, slide, () => page.mouse.move(track.x + track.width + 2, track.y + track.height / 2), 1, 2);
+  await page.mouse.up();
   await page.getByText("Hierarchy", { exact: true }).first().click();
   await page.getByRole("spinbutton", { name: "Joint position" }).press("End");
   await expect(position).toHaveValue("1");

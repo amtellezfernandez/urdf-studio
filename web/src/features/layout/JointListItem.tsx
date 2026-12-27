@@ -103,6 +103,7 @@ const JointListItemBase = ({
     disabled: isFixedJoint,
     linear,
     useViewer: currentValue === undefined,
+    velocity: jointInfo?.velocity,
     displayMax: max,
     displayMin: min,
     onValueChange,

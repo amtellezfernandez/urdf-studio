@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createJointDrag } from "./jointMotion.js";
 
 export function jointHistoryCommand(event) {
   if (event.defaultPrevented || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey)) return;
@@ -22,6 +23,7 @@ export function bindNativeJointDrag({ controls, pick, select, read, write, enabl
   const post = (type, payload = {}) => window.parent.postMessage({ type, ...payload }, window.location.origin);
   const end = () => {
     if (press?.joint) {
+      press.motion.stop();
       controls.enabled = true;
       const { joint, angle } = press;
       const after = read(joint);
@@ -46,6 +48,10 @@ export function bindNativeJointDrag({ controls, pick, select, read, write, enabl
       lower: joint.lowerLimit ?? -Infinity,
       upper: joint.upperLimit ?? Infinity,
     });
+    press.motion = createJointDrag(press.angle, joint.velocity, value => {
+      write(joint, value);
+      post("NATIVE_JOINT_CHANGE", { path: joint.path, value });
+    });
     controls.enabled = false;
     canvas.setPointerCapture(event.pointerId);
     select(joint.path);
@@ -53,10 +59,7 @@ export function bindNativeJointDrag({ controls, pick, select, read, write, enabl
   canvas.addEventListener("pointermove", event => {
     if (!event.buttons) hover?.(event);
     if (!press?.joint || press.id !== event.pointerId) return;
-    const value = jointDragValue(press, event.clientY, canvas.clientHeight);
-    if (value === read(press.joint)) return;
-    write(press.joint, value);
-    post("NATIVE_JOINT_CHANGE", { path: press.joint.path, value });
+    press.motion.move(jointDragValue(press, event.clientY, canvas.clientHeight));
   });
   canvas.addEventListener("pointerleave", () => hover?.(null));
   canvas.addEventListener("pointerup", event => {

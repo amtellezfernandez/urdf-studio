@@ -1,3 +1,4 @@
+import { limitJointDelta } from "../../../public/jointMotion.js";
 import { create } from "zustand";
 import { clampNumberToMin, isFinitePositiveNumber } from "@/shared/lib/numeric";
 
@@ -76,37 +77,8 @@ interface JointStore {
 const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 const MIN_VELOCITY = 1e-4;
-const FALLBACK_DT_SEC = 1 / 1000;
-
 const normalizeStoredVelocityLimit = (velocity: number): number | null =>
   isFinitePositiveNumber(velocity) ? clampNumberToMin(velocity, MIN_VELOCITY) : null;
-
-const resolvePositiveDeltaTimeSec = (rawDtSec: number): number =>
-  isFinitePositiveNumber(rawDtSec) ? rawDtSec : FALLBACK_DT_SEC;
-
-const limitJointDelta = (
-  target: number,
-  current: number,
-  maxVelocity: number | null,
-  lastTimestamp: number,
-  now: number
-) => {
-  if (!isFinitePositiveNumber(maxVelocity)) {
-    return target;
-  }
-
-  const rawDt = (now - lastTimestamp) / 1000;
-  // Fail-safe toward stricter limiting when timestamps are invalid or identical.
-  const dt = resolvePositiveDeltaTimeSec(rawDt);
-  const maxDelta = maxVelocity * dt;
-  const delta = target - current;
-
-  if (Math.abs(delta) <= maxDelta) {
-    return target;
-  }
-
-  return current + Math.sign(delta) * maxDelta;
-};
 
 const resolveEffectiveMaxVelocity = (state: JointStore, jointName: string): number | null => {
   const override = state.jointVelocityLimits[jointName];

@@ -497,6 +497,7 @@ export const JointControl = ({
     disabled: isFixedJoint,
     linear,
     useViewer: currentValue === undefined,
+    velocity: velocityLimit,
     displayMax: max,
     displayMin: min,
     onValueChange,
@@ -634,6 +635,7 @@ export const JointControl = ({
             jointType={currentType}
             angleUnit={angleUnit}
             value={resolvedValue}
+            velocity={velocityLimit}
             range={range}
             onValueChange={onValueChange}
             onDragChange={currentValue === undefined ? setSliderDragging : undefined}

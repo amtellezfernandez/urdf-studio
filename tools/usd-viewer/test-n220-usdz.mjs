@@ -1,4 +1,4 @@
-import { workspaceAction, editMotionLimits, checkMotionLimits } from "./workspace-actions.mjs";
+import { workspaceAction, editMotionLimits, checkMotionLimits, checkViewportDrag } from "./workspace-actions.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -202,10 +202,8 @@ test("n-220-27 shoulder carries the saved elbow through a second standalone USDZ
   assert.ok(point);
   const box = await canvas.boundingBox();
   await reopenedPage.mouse.move(box.x + point.x, box.y + point.y);
-  await reopenedPage.mouse.down();
   for (const [direction, limit] of [[-1, shoulder.upperLimit], [1, shoulder.lowerLimit]]) {
-    await reopenedPage.mouse.move(box.x + point.x, box.y + point.y + direction * box.height, { steps: 6 });
-    await expect.poll(async () => Number(await reopenedSlider.getAttribute("aria-valuenow"))).toBeCloseTo(limit, 5);
+    await checkViewportDrag(reopenedPage, reopenedSlider, box, point, direction, limit);
     const moved = await reopenedFrame.evaluate(readPose);
     const delta = new Matrix4().fromArray(moved.shoulder).multiply(new Matrix4().fromArray(reopened.shoulder).invert());
     const rotation = new Matrix4().makeRotationAxis(worldAxis, limit);

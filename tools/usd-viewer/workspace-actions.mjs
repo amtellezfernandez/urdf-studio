@@ -21,3 +21,25 @@ export async function checkMotionLimits(page) {
     await expect(page.getByLabel(label, { exact: true })).toHaveValue(value);
   }
 }
+
+// Measure from the press, including the first rapid pointer jump.
+export async function checkLimitedDrag(page, slider, move, target, velocity, begin = true) {
+  const angle = async () => Number(await slider.getAttribute("aria-valuenow"));
+  const start = await angle();
+  const pressed = performance.now();
+  if (begin) await page.mouse.down();
+  await move();
+  await expect.poll(angle, { timeout: 30000 }).toBeCloseTo(target, 5);
+  const elapsed = (performance.now() - pressed) / 1000;
+  console.log("Limited drag", { start, target, velocity, elapsed });
+  expect(elapsed).toBeGreaterThanOrEqual(Math.abs(target - start) / velocity - 0.02);
+}
+
+
+export async function checkViewportDrag(page, slider, box, point, direction, limit) {
+  const velocity = Number(await page.getByLabel("Max joint velocity").inputValue());
+  expect(velocity).toBeGreaterThan(0);
+  await checkLimitedDrag(page, slider, () =>
+    page.mouse.move(box.x + point.x, box.y + point.y + direction * box.height),
+    limit, velocity, direction === -1);
+}

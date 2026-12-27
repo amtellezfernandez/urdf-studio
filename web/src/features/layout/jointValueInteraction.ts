@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import { createJointDrag } from "../../../public/jointMotion.js";
 import { useJointStore } from "@/shared/store/useJointStore";
 import { DEG_TO_RAD } from "@/shared/lib/angleConversions";
 import { clampNumberToOptionalBounds, toFiniteNumberOrNull } from "@/shared/lib/numeric";
@@ -47,6 +48,7 @@ interface JointValueDragState {
 interface JointValueInteractionOptions {
   linear?: boolean;
   useViewer?: boolean;
+  velocity?: number | null;
   clampLower: number;
   clampUpper: number;
   disabled?: boolean;
@@ -105,6 +107,7 @@ export const getJointStepRad = (isFine: boolean, isCoarse: boolean): number => {
 export const useJointValueInteraction = ({
   linear = false,
   useViewer = false,
+  velocity,
   clampLower,
   clampUpper,
   disabled = false,
@@ -115,7 +118,7 @@ export const useJointValueInteraction = ({
 }: JointValueInteractionOptions) => {
   const valueDisplayRef = useRef<HTMLSpanElement>(null);
   const [isValueFocused, setIsValueFocused] = useState(false);
-  const isDraggingValue = useRef(false);
+  const motion = useRef<ReturnType<typeof createJointDrag> | null>(null);
   const dragDirection = useRef<DragDirection>("undecided");
   const releaseDocumentBodyInteractionRef = useRef<(() => void) | null>(null);
   const dragState = useRef<JointValueDragState>({
@@ -142,7 +145,12 @@ export const useJointValueInteraction = ({
     (value: number, options?: ApplyJointValueOptions) => {
       const snapped = linear ? value : snapJointValue(value, Boolean(options?.snap));
       const clamped = clampValue(snapped);
-      if (!Number.isFinite(clamped) || clamped === latest.current.resolvedValue) return;
+      if (!Number.isFinite(clamped)) return;
+      if (motion.current) {
+        motion.current.move(clamped);
+        return;
+      }
+      if (clamped === latest.current.resolvedValue) return;
       latest.current.onValueChange(clamped);
     },
     [clampValue, linear]
@@ -150,7 +158,7 @@ export const useJointValueInteraction = ({
 
   const handleValueMouseMove = useCallback(
     (event: MouseEvent) => {
-      if (!isDraggingValue.current) return;
+      if (!motion.current) return;
       event.preventDefault();
 
       if (event.altKey) {
@@ -192,7 +200,7 @@ export const useJointValueInteraction = ({
 
   const handleValueMouseUp = useCallback(
     (event?: Event) => {
-      if (!isDraggingValue.current) return;
+      if (!motion.current) return;
       if (event?.type === "mouseup") {
         event.preventDefault();
       }
@@ -202,7 +210,8 @@ export const useJointValueInteraction = ({
       if (useViewer) useJointStore.setState({ sliderDragging: false });
       releaseDocumentBodyInteractionRef.current?.();
       releaseDocumentBodyInteractionRef.current = null;
-      isDraggingValue.current = false;
+      motion.current.stop();
+      motion.current = null;
       dragDirection.current = "undecided";
     },
     [handleValueMouseMove, useViewer]
@@ -224,7 +233,7 @@ export const useJointValueInteraction = ({
 
       valueDisplayRef.current?.focus();
 
-      isDraggingValue.current = true;
+      motion.current = createJointDrag(resolvedValue, velocity, (next: number) => latest.current.onValueChange(next));
       if (useViewer) useJointStore.setState({ sliderDragging: true });
       dragDirection.current = "undecided";
       dragState.current = {
@@ -242,7 +251,7 @@ export const useJointValueInteraction = ({
       window.addEventListener("mouseup", handleValueMouseUp);
       window.addEventListener("blur", handleValueMouseUp);
     },
-    [applyValueChange, disabled, displayMax, displayMin, handleValueMouseMove, handleValueMouseUp, resolvedValue, useViewer]
+    [applyValueChange, disabled, displayMax, displayMin, handleValueMouseMove, handleValueMouseUp, resolvedValue, useViewer, velocity]
   );
 
   const handleValueWheel = useCallback(

@@ -1,3 +1,4 @@
+import { createJointDrag } from "../../../public/jointMotion.js";
 import * as React from "react";
 import { hexToRgba } from "@/shared/lib/color";
 import { clampNumber } from "@/shared/lib/numeric";
@@ -6,6 +7,7 @@ import jointColors from "@/shared/joint_colors.json";
 
 interface CustomSliderProps {
   label: string;
+  velocity?: number | null;
   onDragChange?: (active: boolean) => void;
   value: number[];
   onValueChange: (value: number[]) => void;
@@ -18,13 +20,11 @@ interface CustomSliderProps {
 }
 
 export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
-  ({ label, onDragChange, value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
-    const active = React.useRef(false);
+  ({ label, velocity, onDragChange, value, onValueChange, min, max, step = 0.01, disabled = false, className, jointType }, ref) => {
     const grabOffset = React.useRef(0);
     const grabStart = React.useRef<number | null>(null);
     const [drag, setDrag] = React.useState<{ min: number; max: number; value: number } | null>(null);
-    const pending = React.useRef<number | null>(null);
-    const frame = React.useRef<number | null>(null);
+    const motion = React.useRef<ReturnType<typeof createJointDrag> | null>(null);
     const change = React.useRef(onValueChange);
     React.useLayoutEffect(() => { change.current = onValueChange; }, [onValueChange]);
     const lower = drag?.min ?? min;
@@ -42,17 +42,11 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
       return jointColors.light_gray;
     }, [jointType]);
 
-    const flush = () => {
-      frame.current = null;
-      if (pending.current !== null) {
-        change.current([pending.current]);
-        pending.current = null;
-      }
-    };
-
     React.useLayoutEffect(() => () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      if (active.current) onDragChange?.(false);
+      if (!motion.current) return;
+      motion.current.stop();
+      motion.current = null;
+      onDragChange?.(false);
     }, [onDragChange]);
 
     const move = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -63,17 +57,13 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
       const ratio = clampNumber((event.clientX - grabOffset.current - rect.left) / rect.width, 0, 1);
       const next = ratio === 0 ? lower : ratio === 1 ? upper :
         clampNumber(Math.round((lower + ratio * (upper - lower)) / step) * step, lower, upper);
-      if (next === current) return;
-      setDrag({ min: lower, max: upper, value: next });
-      pending.current = next;
-      if (frame.current === null) frame.current = requestAnimationFrame(flush);
+      motion.current?.move(next);
     };
 
     const finish = () => {
-      if (!active.current) return;
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      flush();
-      active.current = false;
+      if (!motion.current) return;
+      motion.current.stop(true);
+      motion.current = null;
       onDragChange?.(false);
       setDrag(null);
     };
@@ -106,13 +96,16 @@ export const CustomSlider = React.forwardRef<HTMLDivElement, CustomSliderProps>(
           onValueChange([clampNumber(Number(values[event.key].toPrecision(12)), lower, upper)]);
         }}
         onPointerDown={event => {
-          if (disabled || active.current || event.button !== 0 || !event.isPrimary) return;
+          if (disabled || motion.current || event.button !== 0 || !event.isPrimary) return;
           const rect = event.currentTarget.getBoundingClientRect();
           const offset = event.clientX - rect.left - rect.width * clampedPercentage / 100;
           grabStart.current = Math.abs(offset) <= 6 ? event.clientX : null;
           grabOffset.current = grabStart.current !== null ? offset : 0;
           event.currentTarget.setPointerCapture(event.pointerId);
-          active.current = true;
+          motion.current = createJointDrag(current, velocity, (next: number) => {
+            setDrag({ min: lower, max: upper, value: next });
+            change.current([next]);
+          }, true);
           onDragChange?.(true);
           if (grabStart.current === null) move(event);
           else setDrag({ min: lower, max: upper, value: current });

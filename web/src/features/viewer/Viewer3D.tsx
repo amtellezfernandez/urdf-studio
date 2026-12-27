@@ -9,6 +9,7 @@ import {
 import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei/core/OrbitControls.js";
 import * as THREE from "three";
+import { createJointDrag } from "../../../public/jointMotion.js";
 import { jointDragValue } from "../../../public/studioViewport.js";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import URDFLoader, { type URDFJoint, type URDFRobot } from "urdf-loader";
@@ -462,6 +463,7 @@ const URDFModel = ({
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragStartRef = useRef<{
     pointerId: number;
+    motion: ReturnType<typeof createJointDrag>;
     x: number;
     y: number;
     angle: number;
@@ -515,6 +517,7 @@ const URDFModel = ({
       if (isStudioWheelLikeLabel(jointLabel)) {
         draggingJointRef.current = null;
         lastPointerRef.current = null;
+        dragStartRef.current?.motion.stop();
         dragStartRef.current = null;
         setIsDragging(false);
         animationController.setManualDragActive(false);
@@ -541,6 +544,8 @@ const URDFModel = ({
     setRobotReady(false);
   }, []);
 
+  useEffect(() => () => dragStartRef.current?.motion.stop(), []);
+
   const clearActiveDragState = useCallback(() => {
     if (draggingStudioBaseRef.current) {
       draggingStudioBaseRef.current.robot.userData.__studioBaseDragging = false;
@@ -549,6 +554,7 @@ const URDFModel = ({
     draggingStudioBaseRef.current = null;
     draggingJointRef.current = null;
     lastPointerRef.current = null;
+    dragStartRef.current?.motion.stop();
     dragStartRef.current = null;
     setIsDragging(false);
     animationController.setManualDragActive(false);
@@ -1279,32 +1285,12 @@ const URDFModel = ({
       if (!joint) return;
       
       const wheelDrag = isWheelLikeJoint(jointName, joint);
-      const clampedNext = jointDragValue(
+      dragStart.motion.move(jointDragValue(
         dragStart,
         e.clientY,
         window.innerHeight / (wheelDrag ? 2.2 : 1),
         wheelDrag ? (e.clientX - dragStart.x) * 0.35 : 0
-      );
-
-      const now =
-        typeof performance !== "undefined" && performance.now
-          ? performance.now()
-          : Date.now();
-      // Mark that manual joint changes have been made - this prevents animation from overwriting manual changes
-      animationController.markManualJointChange();
-
-      // Apply immediately so wheel meshes and camera attachments respond without lag.
-      joint.setJointValue(clampedNext);
-      robot.updateMatrixWorld?.(true);
-
-      if (onJointChange) {
-        onJointChange(jointName, clampedNext);
-      } else {
-        setStoreJointValue(jointName, clampedNext, { enforceVelocity: false, timestamp: now });
-      }
-      if (!isAssemblyWorkspace && dragMode === "drag-handle" && robotRef.current) {
-        enforceStudioPlanarPose(robotRef.current);
-      }
+      ));
     };
 
     const handleDocumentPointerUp = (event: PointerEvent) => {
@@ -1326,6 +1312,7 @@ const URDFModel = ({
         }
         draggingJointRef.current = null;
         lastPointerRef.current = null;
+        dragStartRef.current?.motion.stop();
         dragStartRef.current = null;
       }
       setIsDragging(false);
@@ -1424,6 +1411,15 @@ const URDFModel = ({
         pointerId: e.pointerId,
         x: e.clientX,
         y: e.clientY,
+        motion: createJointDrag(currentAngle, jointLimits?.[jointName]?.velocity, (value: number) => {
+          if (robotRef.current !== robot) return;
+          animationController.markManualJointChange();
+          joint.setJointValue(value);
+          robot.updateMatrixWorld?.(true);
+          if (onJointChange) onJointChange(jointName, value);
+          else setStoreJointValue(jointName, value, { enforceVelocity: false });
+          if (!isAssemblyWorkspace && dragMode === "drag-handle") enforceStudioPlanarPose(robot);
+        }),
         angle: currentAngle,
         lower: limits.lower,
         upper: limits.upper,
