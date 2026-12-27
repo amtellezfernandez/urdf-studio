@@ -119,3 +119,82 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
   await checkStep("Control+y", replacement);
   await checkStep("Control+y", replacement);
 }
+
+const motionStoragePrefix = "studio-motion-v1:";
+
+export async function readMotionSnapshot(page) {
+  return page.evaluate(prefix => {
+    const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
+      .filter(key => key?.startsWith(prefix));
+    if (keys.length !== 1) throw new Error(`Expected one motion recovery entry, found ${keys.length}`);
+    return JSON.parse(sessionStorage.getItem(keys[0]));
+  }, motionStoragePrefix);
+}
+
+async function readCurveButtons(page, name) {
+  return page.locator("button[aria-label]").evaluateAll((buttons, jointName) =>
+    buttons.map(button => button.getAttribute("aria-label"))
+      .filter(label => label?.startsWith(`${jointName} key at `)), name);
+}
+
+async function readCurvePolyline(page, name) {
+  return page.locator("svg").evaluateAll((svgs, jointName) =>
+    svgs.find(svg => svg.getAttribute("aria-label") === jointName)?.querySelector("polyline")?.getAttribute("points") ?? null, name);
+}
+
+export async function checkRecoveredShoulderKey(page, shoulderName, elbowName) {
+  const dock = page.getByRole("region", { name: "Motion dock" });
+  const autoKey = dock.getByRole("button", { name: "Auto Key", exact: true });
+  const original = await readMotionSnapshot(page);
+  expect(original.autoKey).toBe(true);
+  await expect(autoKey).toHaveAttribute("aria-pressed", "true");
+  expect(original.frames.map(key => key.time_s)).toEqual([0, 1, 2]);
+  const elbowKeys = await readCurveButtons(page, elbowName);
+  expect(elbowKeys).toHaveLength(2);
+  const elbowPolyline = await readCurvePolyline(page, elbowName);
+  const shoulderKeys = await readCurveButtons(page, shoulderName);
+  const shoulderLabel = shoulderKeys.find(label => label.startsWith(`${shoulderName} key at 1.00 seconds, value `));
+  expect(shoulderLabel).toBeDefined();
+  expect(elbowPolyline).not.toBeNull();
+  const shoulderPoint = page.getByRole("button", { name: shoulderLabel, exact: true });
+  await shoulderPoint.scrollIntoViewIfNeeded();
+  const pointBox = await shoulderPoint.boundingBox();
+  const trackWidth = await shoulderPoint.evaluate(button => button.closest("[data-timeline-track]").getBoundingClientRect().width);
+  expect(pointBox).not.toBeNull();
+  expect(trackWidth).toBeGreaterThan(0);
+  await page.mouse.move(pointBox.x + pointBox.width / 2, pointBox.y + pointBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pointBox.x + pointBox.width / 2 + trackWidth * 0.2, pointBox.y + pointBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const expectedTime = 1.4;
+  const pixelTolerance = (original.frames.at(-1).time_s / trackWidth) + 0.001;
+  await expect.poll(async () => {
+    const snapshot = await readMotionSnapshot(page);
+    return Math.abs(snapshot.frames[1].time_s - expectedTime) <= pixelTolerance;
+  }, { timeout: 15000 }).toBe(true);
+  const edited = await readMotionSnapshot(page);
+  const observedTime = edited.frames[1].time_s;
+  const originalFrame = original.frames[1];
+  const exactEdited = { ...original, time: observedTime, frames: original.frames.map(key =>
+    key === originalFrame ? { ...key, time_s: observedTime } : key) };
+  expect(edited).toEqual(exactEdited);
+  const expectedShoulderLabels = shoulderKeys.map(label => label === shoulderLabel
+    ? label.replace("at 1.00 seconds,", `at ${observedTime.toFixed(2)} seconds,`) : label);
+
+  const assertState = async (expected, displayedShoulderLabels) => {
+    await expect.poll(() => readMotionSnapshot(page)).toEqual(expected);
+    await expect.poll(() => readCurveButtons(page, elbowName)).toEqual(elbowKeys);
+    await expect.poll(() => readCurvePolyline(page, elbowName)).toBe(elbowPolyline);
+    await expect.poll(() => readCurveButtons(page, shoulderName)).toEqual(displayedShoulderLabels);
+    await expect(autoKey).toHaveAttribute("aria-pressed", "true");
+  };
+  await assertState(exactEdited, expectedShoulderLabels);
+  await dock.getByRole("button", { name: "Undo motion", exact: true }).click();
+  await assertState(original, shoulderKeys);
+  await dock.getByRole("button", { name: "Redo motion", exact: true }).click();
+  await assertState(exactEdited, expectedShoulderLabels);
+  await page.reload();
+  await expect(dock).toBeVisible({ timeout: 60000 });
+  await expect.poll(() => readCurveButtons(page, shoulderName), { timeout: 60000 }).toEqual(expectedShoulderLabels);
+  await assertState(exactEdited, expectedShoulderLabels);
+}
