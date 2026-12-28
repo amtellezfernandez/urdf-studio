@@ -8,23 +8,25 @@ import { expect } from "playwright/test";
 import { activeJointStoreModuleUrl, checkDragHistory } from "./workspace-actions.mjs";
 
 const origin = process.env.STUDIO_URL ?? "http://127.0.0.1:5173";
-const jointNames = ["shoulder_hinge", "shoulder_slide", "wrist_hinge"];
+const scalarNames = ["shoulder_hinge", "shoulder_slide", "wrist_hinge"];
+const ballAxes = ["socket_yaw", "socket_pitch", "socket_roll"];
+const jointNames = [...scalarNames, ...ballAxes];
 
 async function nativeMeshPose(page) {
   const frame = page.frameLocator('iframe[title^="MJCF preview"]');
-  return frame.locator("canvas").evaluate(() => {
+  return frame.locator("canvas").evaluate((_, names) => {
     const viewer = window.viewer;
     if (!viewer?.model || !viewer.state) return null;
     const id = viewer.model.geom("asymmetric_tool").id;
     return {
       position: Array.from(viewer.state.geom_xpos.slice(id * 3, id * 3 + 3)),
       rotation: Array.from(viewer.state.geom_xmat.slice(id * 9, id * 9 + 9)),
-      joints: Object.fromEntries(["shoulder_hinge", "shoulder_slide", "wrist_hinge"].map(name => {
+      joints: Object.fromEntries(names.map(name => {
         const joint = viewer.structure.joints.find(item => item.name === name);
         return [name, viewer.state.qpos[viewer.model.jnt_qposadr[Number(joint.path.split("/")[1])]]];
       })),
     };
-  });
+  }, scalarNames);
 }
 
 async function urdfSnapshot(page) {
@@ -73,12 +75,12 @@ async function expectMeshMatchesNative(page, expected, message) {
     const actual = await urdfSnapshot(page);
     if (!actual) return Infinity;
     const matrixError = Math.max(...actual.meshMatrix.map((value, i) => Math.abs(value - nativeMeshMatrix(expected)[i])));
-    const jointError = Math.max(...jointNames.map(name => Math.abs(actual.joints[name] - expected.joints[name])));
+    const jointError = Math.max(...jointNames.map(name => Math.abs(actual.joints[name] - (expected.joints[name] ?? 0))));
     return Math.max(matrixError, jointError);
   }, { timeout: 60000, message }).toBeLessThan(0.002);
 }
 
-test("synthetic MJCF chain preserves a transformed root and asymmetric mesh through conversion history", async t => {
+test("MJCF free base, compound joints and ball preserve mesh pose and history after conversion", async t => {
   const folder = await mkdtemp(join(tmpdir(), "mjcf-chain-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await mkdir(join(folder, "assets"));
@@ -105,7 +107,11 @@ f 2 4 3
           <geom type="capsule" fromto="0 0 0 0.22 0 0" size="0.025" mass="0.4"/>
           <body name="tool_link" pos="0.24 0.02 0.01" quat="0.9659258263 0 0 0.2588190451">
             <joint name="wrist_hinge" type="hinge" axis="0 1 0" pos="0.03 0.02 -0.01" range="-1.4 1.4"/>
-            <geom name="asymmetric_tool" type="mesh" mesh="tool_mesh" pos="0.07 -0.01 0.025" quat="0.984807753 0.173648178 0 0" mass="0.1"/>
+            <geom type="box" size="0.02 0.02 0.02" mass="0.1"/>
+            <body name="hand" pos="0.05 0.03 -0.02" quat="0.9659258263 0.2588190451 0 0">
+              <joint name="socket" type="ball" pos="-0.02 0.04 0.01"/>
+              <geom name="asymmetric_tool" type="mesh" mesh="tool_mesh" pos="0.07 -0.01 0.025" quat="0.984807753 0.173648178 0 0" mass="0.1"/>
+            </body>
           </body>
         </body>
       </body>
@@ -114,7 +120,7 @@ f 2 4 3
 
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ["--enable-unsafe-swiftshader"] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   page.setDefaultTimeout(60000);
   page.on("pageerror", error => console.error("[MJCF chain page error]", error.message));
   await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
@@ -130,10 +136,12 @@ f 2 4 3
   const canvas = page.frameLocator('iframe[title^="MJCF preview"]').locator("canvas");
   await expect(canvas).toBeVisible({ timeout: 120000 });
   await expect.poll(() => nativeMeshPose(page), { timeout: 60000 }).not.toBeNull();
-  // Change the free base after compilation. Using qpos0 here would lose this transform.
+  // Change both quaternion poses after compilation to catch accidental qpos0 fallback.
   await canvas.evaluate(() => {
-    const { state, simulation } = window.viewer;
+    const { model, state, simulation } = window.viewer;
     state.qpos.set([0.63, -0.21, 0.77, Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
+    const socket = model.jnt("socket").id;
+    state.qpos.set([0.5, 0.5, -0.5, 0.5], model.jnt_qposadr[socket]);
     simulation.forward();
   });
   const initial = await nativeMeshPose(page);
@@ -173,10 +181,23 @@ f 2 4 3
   await page.keyboard.press("Control+z");
   await expectMeshMatchesNative(page, initial, "Reloaded Undo must restore the converted mesh world pose");
 
-  const urdfSlider = page.getByRole("slider", { name: "Move shoulder_hinge", exact: true });
-  await expect(urdfSlider).toBeVisible();
-  await checkDragHistory(page, urdfSlider, async () => {
+  const readPose = async () => {
     const snapshot = await urdfSnapshot(page);
     return snapshot && { joints: snapshot.joints, meshMatrix: snapshot.meshMatrix };
-  });
+  };
+  const shoulder = page.getByRole("slider", { name: "Move shoulder_hinge", exact: true });
+  await expect(shoulder).toBeVisible();
+  await checkDragHistory(page, shoulder, readPose);
+
+  await page.getByText("socket_pitch", { exact: true }).first().click();
+  const pitch = page.getByRole("slider", { name: "Move socket_pitch", exact: true });
+  await expect(pitch).toBeVisible();
+  const before = await readPose();
+  await checkDragHistory(page, pitch, readPose);
+  const after = await readPose();
+  assert.notDeepEqual(after.meshMatrix, before.meshMatrix);
+  assert.notEqual(after.joints.socket_pitch, before.joints.socket_pitch);
+  for (const name of jointNames.filter(name => name !== "socket_pitch")) {
+    assert.equal(after.joints[name], before.joints[name]);
+  }
 });

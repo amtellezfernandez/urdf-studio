@@ -346,6 +346,7 @@ function describeModel(model) {
   }));
   const joints = [];
   const freeJointNames = {};
+  const ballJointNames = {};
   // The WASM boolean array is unbound. The writer exposes the compiled flags.
   const effortFlags = model.jnt_actfrcrange.some(value => value !== 0)
     ? serializedModel(model).querySelectorAll("worldbody joint, worldbody freejoint")
@@ -354,8 +355,8 @@ function describeModel(model) {
     const type = model.jnt_type[id];
     const path = `joint/${id}`;
     const name = !model.names[model.name_jntadr[id]] ? `joint_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT.value, id);
-    if (type === 0) {
-      freeJointNames[path] = name;
+    if (type === 0 || type === 1) {
+      (type === 0 ? freeJointNames : ballJointNames)[path] = name;
       continue;
     }
     if (type !== 2 && type !== 3) continue;
@@ -386,7 +387,7 @@ function describeModel(model) {
     }
     joints.push(joint);
   }
-  return { joints, links, hierarchy: links, freeJointNames };
+  return { joints, links, hierarchy: links, freeJointNames, ballJointNames };
 }
 // Signal readiness to the parent so it can send initial scene messages safely
 window.parent.postMessage({ type: "IFRAME_READY" }, "*");

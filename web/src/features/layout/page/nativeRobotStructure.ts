@@ -24,8 +24,9 @@ export type NativeRobotStructureItem = {
 };
 
 export type NativeRobotStructure = {
-  /** Free-joint names are retained for conversion and never exposed as scalar controls. */
+  /** Non-scalar joint names are retained for conversion and never exposed as scalar controls. */
   freeJointNames?: Record<string, string>;
+  ballJointNames?: Record<string, string>;
   joints: NativeRobotStructureItem[];
   links: NativeRobotStructureItem[];
   hierarchy: NativeRobotStructureItem[];
