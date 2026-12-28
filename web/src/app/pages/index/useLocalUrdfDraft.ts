@@ -24,6 +24,7 @@ type LocalUrdfDraft = LoadUrdfTextOptions & {
 type LocalUrdfDraftParams = LoadUrdfTextOptions & {
   enabled: boolean;
   converted: boolean;
+  convertedDraftId?: string;
   convertedCheckpoint?: UrdfCheckpoint;
   hasEnteredWorkspace: boolean;
   content: string;
@@ -34,7 +35,7 @@ type LocalUrdfDraftParams = LoadUrdfTextOptions & {
 };
 
 export function useLocalUrdfDraft({
-  enabled, converted, convertedCheckpoint, hasEnteredWorkspace, content, filename, activePath, basePath,
+  enabled, converted, convertedCheckpoint, convertedDraftId, hasEnteredWorkspace, content, filename, activePath, basePath,
   meshFiles, packageRoots, urdfDocuments, loadUrdfText, loadRevision, selectedJoint, onRecoverPose,
 }: LocalUrdfDraftParams) {
   const [ready, setReady] = useState(false);
@@ -58,7 +59,9 @@ export function useLocalUrdfDraft({
 
   useEffect(() => {
     if (!enabled) return;
-    const recoveredDraftId = recovering.current ? draftId.current : undefined;
+    const recoveredDraftId = recovering.current
+      ? draftId.current
+      : converted ? convertedDraftId : undefined;
     if (!recovering.current) {
       checkpoint.current = convertedCheckpoint;
       if (!converted) useJointStore.setState({ dragHistory: undefined });
@@ -97,10 +100,10 @@ export function useLocalUrdfDraft({
     window.clearTimeout(timer.current);
     // Keep the text, original path and all mesh aliases in a single transaction.
     const id = draftId.current;
-    const jointValues = useJointStore.getState().jointValues;
+    const { jointValues, dragHistory } = useJointStore.getState();
     if (converted) {
       await saveConvertedUrdf({ filename, urdf, meshFiles: meshFiles ?? {}, jointValues,
-        checkpoint: manual ?? checkpoint.current }, id);
+        dragHistory, selectedJoint: selection.current, checkpoint: manual ?? checkpoint.current }, id);
     } else await storeDraft(DRAFT_KEY, {
       checkpoint: manual ?? checkpoint.current,
       content: urdf, filename, activePath, basePath, meshFiles, packageRoots, urdfDocuments,

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
 import { isEditableKeyboardTarget } from "@/features/viewer/viewer3dHelpers";
+import type { JointDragHistory } from "@/shared/lib/urdfBrowser";
 import { jointHistoryCommand } from "../../../public/studioViewport.js";
 
 type JointState = { jointValues: Record<string, number> };
-type JointDrag = { joint: string; before: number; after: number };
-
-export type JointDragHistory = { entries: JointDrag[]; cursor: number };
+type JointDrag = JointDragHistory["entries"][number];
+export type { JointDragHistory } from "@/shared/lib/urdfBrowser";
 const MAX_DRAGS = 50;
 
 function restoreHistory(saved?: JointDragHistory): JointDragHistory {

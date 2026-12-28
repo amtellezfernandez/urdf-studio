@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
-import { activeJointStoreModuleUrl } from "./workspace-actions.mjs";
+import { activeJointStoreModuleUrl, checkDragHistory } from "./workspace-actions.mjs";
 
 async function loadedPose(page) {
   const storeModuleUrl = await activeJointStoreModuleUrl(page);
@@ -16,6 +16,30 @@ async function loadedPose(page) {
     const { joint_2, joint_3 } = useJointStore.getState().jointValues;
     return [joint_2, joint_3];
   }, storeModuleUrl);
+}
+
+async function renderedJointPose(page) {
+  return page.evaluate(async () => {
+    const fiber = performance.getEntriesByType("resource").find(entry => entry.name.includes("/@react-three_fiber.js"));
+    if (!fiber) return null;
+    const { _roots } = await import(fiber.name);
+    for (const root of _roots.values()) {
+      let robot;
+      root.store.getState().scene.traverseVisible(node => {
+        if (node.isURDFRobot && node.joints.joint_2 && node.joints.joint_3) robot = node;
+      });
+      if (robot) return [robot.joints.joint_2.angle, robot.joints.joint_3.angle];
+    }
+    return null;
+  });
+}
+
+async function expectRenderedJointPose(page, expected) {
+  await expect.poll(async () => {
+    const actual = await renderedJointPose(page);
+    if (!actual) return Infinity;
+    return Math.max(...actual.map((value, index) => Math.abs(value - expected[index])));
+  }, { timeout: 45000 }).toBeLessThan(0.001);
 }
 
 async function linkTransforms(page) {
@@ -142,13 +166,59 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
     assert.notEqual(pose.at(-1), before);
   }
   assert.ok(pose.every(value => value !== 0));
+  console.log("[N-220] native USD baseline angles captured");
+  await page.getByText("joint_2", { exact: true }).first().click();
+  const nativeShoulderSlider = page.getByRole("slider", { name: "Move joint_2", exact: true });
+  const readNativeShoulder = async () => Number(await nativeShoulderSlider.getAttribute("aria-valuenow"));
+  const shoulderBounds = await nativeShoulderSlider.boundingBox();
+  const shoulderMin = Number(await nativeShoulderSlider.getAttribute("aria-valuemin"));
+  const shoulderMax = Number(await nativeShoulderSlider.getAttribute("aria-valuemax"));
+  assert.ok(shoulderBounds && shoulderMax > shoulderMin, "Native shoulder slider has valid radian bounds");
+  const shoulderFraction = (pose[0] - shoulderMin) / (shoulderMax - shoulderMin);
+  const shoulderTargetFraction = Math.min(0.9, Math.max(0.1, shoulderFraction + (shoulderFraction > 0.5 ? -0.12 : 0.12)));
+  const shoulderY = shoulderBounds.y + shoulderBounds.height / 2;
+  await page.mouse.move(shoulderBounds.x + shoulderBounds.width * shoulderFraction, shoulderY);
+  await page.mouse.down();
+  await page.mouse.move(shoulderBounds.x + shoulderBounds.width * shoulderTargetFraction, shoulderY, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(readNativeShoulder).not.toBe(pose[0]);
+  const nativeRedoShoulder = await readNativeShoulder();
+  assert.notEqual(nativeRedoShoulder, pose[0], "Native shoulder drag records a distinct radian angle");
+  await page.getByText("joint_3", { exact: true }).first().click();
+  const nativeElbowSlider = page.getByRole("slider", { name: "Move joint_3", exact: true });
+  const nativeElbowAfterDrag = Number(await nativeElbowSlider.getAttribute("aria-valuenow"));
+  assert.equal(nativeElbowAfterDrag, pose[1], "Native shoulder drag leaves elbow angle unchanged");
+  const nativeRedoPose = [nativeRedoShoulder, nativeElbowAfterDrag];
+  await page.getByText("joint_2", { exact: true }).first().click();
+  await page.keyboard.press("Control+z");
+  await expect.poll(readNativeShoulder).toBe(pose[0]);
+  await page.getByText("joint_3", { exact: true }).first().click();
+  await expect.poll(async () => Number(await nativeElbowSlider.getAttribute("aria-valuenow"))).toBe(pose[1]);
+  await page.getByText("joint_2", { exact: true }).first().click();
+  console.log("[N-220] native shoulder drag undone with Redo pending");
+
   const pending = page.waitForResponse(r => r.url().endsWith("/usd/convert-urdf"));
   const preflight = waitForPreflight(page);
+  console.log("[N-220] converting USD with pending shoulder Redo");
   await convert.click();
   const response = await pending;
   assert.ok(response.ok(), "Conversion returned HTTP " + response.status());
   await expect.poll(() => loadedPose(page), { timeout: 45000 }).toEqual(pose);
   await preflight;
+  const urdfShoulderSlider = page.getByRole("slider", { name: "Move joint_2", exact: true });
+  const verifyConvertedRedo = async () => {
+    await expect(urdfShoulderSlider).toBeVisible();
+    await expect.poll(() => loadedPose(page), { timeout: 45000 }).toEqual(pose);
+    await expectRenderedJointPose(page, pose);
+    await page.keyboard.press("Control+y");
+    await expect.poll(() => loadedPose(page), { timeout: 30000 }).toEqual(nativeRedoPose);
+    await expectRenderedJointPose(page, nativeRedoPose);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => loadedPose(page), { timeout: 30000 }).toEqual(pose);
+    await expectRenderedJointPose(page, pose);
+  };
+  await verifyConvertedRedo();
+  console.log("[N-220] pending native Redo mapped through conversion");
   const edit = page.getByRole("button", { name: "Edit URDF content" });
   await edit.click();
   const text = page.getByPlaceholder("Edit URDF content...");
@@ -197,11 +267,15 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   await edit.click();
   assert.match(await text.inputValue(), /<link name="tool_flange"/);
   await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+  if (!await urdfShoulderSlider.isVisible()) {
+    await page.getByText("joint_2", { exact: true }).first().click();
+  }
   await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("menuitem", { name: "Save", exact: true }).click();
   await page.getByText("Changes saved", { exact: true }).first().waitFor();
   assert.deepEqual((await savedMeshes(page)).pose, pose);
   await page.reload();
+  console.log("[N-220] reloaded renamed URDF; checking pending Redo");
   const recoveredPreflight = waitForPreflight(page);
   await expect.poll(() => loadedPose(page), { timeout: 45000 }).toEqual(pose);
   await edit.click();
@@ -215,6 +289,18 @@ test("the top-bar action opens an editable seven-link N-220-27 URDF", async t =>
   const urdf = await text.inputValue();
   await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
   await page.getByRole("button", { name: "Close URDF editor" }).click();
+  await verifyConvertedRedo();
+  console.log("[N-220] pending Redo survived save and reload");
+  const readSettledUrdfPose = async () => {
+    const values = await loadedPose(page);
+    await expectRenderedJointPose(page, values);
+    return values;
+  };
+  await checkDragHistory(page, urdfShoulderSlider, readSettledUrdfPose);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => loadedPose(page), { timeout: 30000 }).toEqual(pose);
+  await expectRenderedJointPose(page, pose);
+  console.log("[N-220] URDF shoulder drag history verified; returning to baseline pose");
   let transforms;
   await expect.poll(async () => {
     transforms = await linkTransforms(page);

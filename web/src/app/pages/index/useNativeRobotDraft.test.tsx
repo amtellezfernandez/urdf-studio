@@ -129,4 +129,62 @@ describe("useNativeRobotDraft pending save identity", () => {
       act(() => root.unmount());
     }
   });
+
+  it.each([
+    {
+      label: "matching pose ID restores selected joint and cursor-zero history",
+      poseDraftId: SAVED_ID,
+      poseValues: { shoulder: 0.4, elbow: 0.2 },
+      poseSelectedJoint: "elbow",
+      poseHistory: { entries: [{ joint: "shoulder", before: 0.4, after: -0.05 }], cursor: 0 },
+      expectedValues: { shoulder: 0.4, elbow: 0.2 },
+      expectedSelectedJoint: "elbow",
+      expectedHistory: { entries: [{ joint: "shoulder", before: 0.4, after: -0.05 }], cursor: 0 },
+    },
+    {
+      label: "stale pose ID uses snapshot selection and history",
+      poseDraftId: "stale-pose-id",
+      poseValues: { shoulder: -0.8, elbow: 0.6 },
+      poseSelectedJoint: "elbow",
+      poseHistory: { entries: [{ joint: "shoulder", before: 0.3, after: -0.8 }], cursor: 0 },
+      expectedValues: { shoulder: 0.3 },
+      expectedSelectedJoint: "shoulder",
+      expectedHistory: { entries: [{ joint: "shoulder", before: 0.1, after: 0.3 }], cursor: 1 },
+    },
+  ])("converted URDF recovery: $label", async ({
+    poseDraftId, poseValues, poseSelectedJoint, poseHistory,
+    expectedValues, expectedSelectedJoint, expectedHistory,
+  }) => {
+    const snapshotHistory = { entries: [{ joint: "shoulder", before: 0.1, after: 0.3 }], cursor: 1 };
+    storage.readDraft.mockResolvedValue({
+      format: "URDF", primaryPath: "converted.urdf", label: "converted.urdf", urdf: "<robot />", files: [],
+      draftId: SAVED_ID, jointValues: { shoulder: 0.3 }, dragHistory: snapshotHistory,
+      selectedJoint: "shoulder", urdfCheckpoint: { content: "<robot />", jointValues: { shoulder: 0.1 } },
+      savedAt: "2026-01-01T00:00:00Z",
+    });
+    localStorage.setItem("urdfstudio-local-urdf-pose", JSON.stringify({
+      draftId: poseDraftId, values: poseValues, selectedJoint: poseSelectedJoint, dragHistory: poseHistory,
+    }));
+    let recover: (() => void) | undefined;
+    const onRecoverUrdf = vi.fn();
+    function Harness() {
+      const result = useNativeRobotDraft({
+        onRecoverUrdf, hasEnteredWorkspace: false, nativeRobotSource: null,
+        setHasWorldOnlyContent: vi.fn(), setNativeRobotSource: vi.fn(),
+      });
+      recover = result.recoverNativeRobot;
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => { root.render(createElement(Harness)); await Promise.resolve(); });
+      await act(async () => { recover?.(); });
+
+      expect(onRecoverUrdf).toHaveBeenCalledWith(expect.objectContaining({
+        jointValues: expectedValues, selectedJoint: expectedSelectedJoint, dragHistory: expectedHistory, draftId: SAVED_ID,
+      }));
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });

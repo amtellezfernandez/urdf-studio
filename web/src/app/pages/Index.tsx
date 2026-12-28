@@ -5,6 +5,8 @@ import { useLocalUrdfDraft, type UrdfCheckpoint } from "@/app/pages/index/useLoc
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { base64ToBlob } from "@/shared/lib/blobEncoding";
 import { useJointStore } from "@/shared/store/useJointStore";
+import { remapJointPose } from "@/shared/lib/urdfBrowser";
+import { resolveDraftId } from "@/app/pages/index/draftIdentity";
 import { useState, useCallback, useMemo, startTransition, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -302,9 +304,11 @@ const Index = () => {
   const [nativeRobotSource, setNativeRobotSource] = useState<NativeRobotSource | null>(null);
   const [savedPose, setSavedPose] = useState<Record<string, number>>();
   const recoveredCheckpoint = useRef<UrdfCheckpoint | undefined>(undefined);
+  const recoveredConvertedDraftId = useRef<string | undefined>(undefined);
   useEffect(() => {
     const checkpoint = recoveredCheckpoint.current;
     recoveredCheckpoint.current = undefined;
+    recoveredConvertedDraftId.current = undefined;
     setSavedPose(checkpoint?.jointValues);
     if (checkpoint) setSavedVizUrdfContent(checkpoint.content);
   }, [urdfLoadRevision, setSavedVizUrdfContent]);
@@ -313,33 +317,39 @@ const Index = () => {
   const converting = useRef(false);
   const currentSource = useRef(nativeRobotSource);
   currentSource.current = nativeRobotSource;
+  const applyRecoveredUrdfPose = useCallback((
+    values: Record<string, number>,
+    joint: string | null,
+    checkpoint?: UrdfCheckpoint,
+  ) => {
+    recoveredCheckpoint.current = checkpoint;
+    pendingPose.current = values;
+    setJointValues(values);
+    if (joint && Number.isFinite(values[joint])) setSelectedJoint(joint);
+  }, [setJointValues, setSelectedJoint]);
   const openConvertedUrdf = useCallback((source: ConvertedUrdf) => {
+    recoveredConvertedDraftId.current = source.draftId;
     loadUrdfText(source.urdf, { filename: source.filename, meshFiles: source.meshFiles });
-    recoveredCheckpoint.current = source.checkpoint;
-    pendingPose.current = source.jointValues;
-    setJointValues(source.jointValues);
+    applyRecoveredUrdfPose(source.jointValues, source.selectedJoint ?? null, source.checkpoint);
+    useJointStore.setState({ dragHistory: source.dragHistory });
     convertedWorkspace.current = true;
     setNativeRobotSource(null);
     setHasWorldOnlyContent(false);
     setShowUrdfEditor(true);
-  }, [loadUrdfText, setJointValues]);
+  }, [applyRecoveredUrdfPose, loadUrdfText]);
   const [scenariosDialogOpen, setScenariosDialogOpen] = useState(false);
   const [waypointRecorderOpen, setWaypointRecorderOpen] = useState(false);
   const hasEnteredWorkspace = hasLoadedFiles || hasWorldOnlyContent;
   const { recovery: localDraftRecovery, save: saveLocalDraft, ready: localReady } = useLocalUrdfDraft({
     converted: convertedWorkspace.current,
+    convertedDraftId: convertedWorkspace.current ? recoveredConvertedDraftId.current : undefined,
     convertedCheckpoint: convertedWorkspace.current ? recoveredCheckpoint.current : undefined,
     enabled: hasLoadedFiles && !nativeRobotSource && !thumbnailMode && !DEMO_MODE,
     hasEnteredWorkspace,
     content: vizUrdfContent,
     loadRevision: urdfLoadRevision,
     selectedJoint,
-    onRecoverPose: (values, joint, checkpoint) => {
-      recoveredCheckpoint.current = checkpoint;
-      pendingPose.current = values;
-      setJointValues(values);
-      if (joint && Number.isFinite(values[joint])) setSelectedJoint(joint);
-    },
+    onRecoverPose: applyRecoveredUrdfPose,
     filename: activeUrdfPath?.split("/").pop() || urdfFile?.name.replace(/^viz-/, ""),
     activePath: activeUrdfPath ?? undefined,
     basePath: urdfBasePath,
@@ -814,17 +824,23 @@ const Index = () => {
       const meshFiles = Object.fromEntries(Object.entries<string>(result.meshAssets).map(([path, base64Content]) =>
         [path, base64ToBlob({ base64Content, mimeType: path.endsWith(".glb") ? "model/gltf-binary" : "model/stl" })]
       ));
-      const values = useNativeRobotStructureStore.getState().jointValues;
-      const jointValues = Object.fromEntries(Object.entries<string>(result.jointNames).map(([path, name]) =>
-        [name, (values[path] ?? 0) * (result.jointScales[path] ?? 1)]
-      ));
+      const nativePose = useNativeRobotStructureStore.getState();
+      const { jointValues, dragHistory } = remapJointPose(
+        nativePose.jointValues,
+        result.jointNames,
+        result.jointScales,
+        nativePose.dragHistory,
+      );
       const source = {
         filename: nativeRobotSource.label.replace(/\.[^.]+$/, "") + ".urdf",
         urdf: result.urdf,
         meshFiles,
         jointValues,
+        dragHistory,
+        selectedJoint: nativePose.selectedPath ? result.jointNames[nativePose.selectedPath] ?? null : null,
+        draftId: resolveDraftId(),
       };
-      await saveConvertedUrdf(source);
+      await saveConvertedUrdf(source, source.draftId);
       if (currentSource.current !== nativeRobotSource) return;
       openConvertedUrdf(source);
       if (result.report.warnings.length) toast.info(result.report.warnings[0]);

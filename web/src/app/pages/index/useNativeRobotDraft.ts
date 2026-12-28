@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useJointStore } from "@/shared/store/useJointStore";
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { clearDraft, readDraft, storeDraft, rememberDraft } from "@/app/pages/index/robotDraftStorage";
 import { resolveDraftId } from "./draftIdentity";
@@ -13,6 +12,9 @@ export type ConvertedUrdf = {
   urdf: string;
   meshFiles: MeshFiles;
   jointValues: Record<string, number>;
+  dragHistory?: NativeRobotSource["dragHistory"];
+  selectedJoint?: string | null;
+  draftId?: string;
   checkpoint?: UrdfCheckpoint;
 };
 
@@ -29,6 +31,7 @@ type StoredNativeDraft = {
   url?: string;
   files: Array<{ path: string; blob: Blob }>;
   jointValues?: Record<string, number>;
+  selectedJoint?: string | null;
   selectedPath?: string | null;
   dragHistory?: NativeRobotSource["dragHistory"];
   jointEdits?: NativeRobotSource["jointEdits"];
@@ -47,6 +50,8 @@ export const saveConvertedUrdf = (source: ConvertedUrdf, draftId?: string) => st
   urdfCheckpoint: source.checkpoint,
   files: Object.entries(source.meshFiles).map(([path, blob]) => ({ path, blob })),
   jointValues: source.jointValues,
+  dragHistory: source.dragHistory,
+  selectedJoint: source.selectedJoint,
   savedAt: new Date().toISOString(),
 });
 
@@ -160,12 +165,14 @@ export const useNativeRobotDraft = ({
         return;
       }
       let jointValues = recoveryDraft.jointValues ?? {};
-      useJointStore.setState({ dragHistory: undefined });
+      let dragHistory = recoveryDraft.dragHistory;
+      let selectedJoint = recoveryDraft.selectedJoint ?? null;
       try {
         const pose = JSON.parse(localStorage.getItem("urdfstudio-local-urdf-pose") ?? "null");
         if (recoveryDraft.draftId && pose?.draftId === recoveryDraft.draftId && pose.values) {
           jointValues = pose.values;
-          useJointStore.setState({ dragHistory: pose.dragHistory });
+          dragHistory = pose.dragHistory;
+          selectedJoint = typeof pose.selectedJoint === "string" ? pose.selectedJoint : null;
         }
       } catch { /* Use the snapshot pose. */ }
       onRecoverUrdf({
@@ -173,6 +180,9 @@ export const useNativeRobotDraft = ({
         urdf: recoveryDraft.urdf,
         meshFiles: Object.fromEntries(recoveryDraft.files.map(({ path, blob }) => [path, blob])),
         jointValues,
+        dragHistory,
+        selectedJoint,
+        draftId: recoveryDraft.draftId,
         checkpoint: recoveryDraft.urdfCheckpoint,
       });
       setRecoveryDraft(null);

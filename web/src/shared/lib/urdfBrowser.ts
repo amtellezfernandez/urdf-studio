@@ -19,6 +19,8 @@ import {
 import { getPathSegments } from "@/shared/lib/pathNames";
 
 export * from "i-love-urdf/browser";
+export { remapJointPose } from "i-love-urdf/browser";
+export type { JointDragHistory } from "i-love-urdf/browser";
 
 const mergePackageRootMaps = (
   preferred: PackageRootMap | undefined,
