@@ -830,9 +830,10 @@ const Index = () => {
         if (!response.ok || !converted.urdf) throw new Error(converted.detail || "USD conversion failed.");
         result = converted;
       } else {
-        const { compiledMJCFModel, structure } = useNativeRobotStructureStore.getState();
+        const { compiledMJCFModel, structure, liveQposGetter } = useNativeRobotStructureStore.getState();
         if (!compiledMJCFModel || !structure) throw new Error("Wait for the MJCF model to finish loading.");
-        result = { ...convertCompiledMJCFToURDF(compiledMJCFModel, structure), jointScales: {} };
+        const qpos = liveQposGetter?.() ?? undefined;
+        result = { ...convertCompiledMJCFToURDF(compiledMJCFModel, structure, qpos), jointScales: {} };
       }
       if (currentSource.current !== nativeRobotSource) return;
       const meshFiles = Object.fromEntries(Object.entries(result.meshAssets).map(([path, asset]) => {

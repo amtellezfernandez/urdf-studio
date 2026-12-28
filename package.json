@@ -94,7 +94,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "fflate-usd-viewer": "npm:fflate@0.8.3",
-    "i-love-urdf": "https://codeload.github.com/amtellezfernandez/i-love-urdf/tar.gz/2820c6e8157f2cf0d5da825e74c63f2a2f217597",
+    "i-love-urdf": "https://codeload.github.com/amtellezfernandez/i-love-urdf/tar.gz/6b122e2f5da21655f026ef22247c13442edfe39d",
     "inquirer": "^13.2.0",
     "js-yaml": "^4.1.1",
     "lucide-react": "^0.462.0",

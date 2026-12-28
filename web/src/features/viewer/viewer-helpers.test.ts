@@ -32,6 +32,11 @@ describe("viewer-helpers", () => {
     expect(safeDecode("%E0%A4%A")).toBe("%E0%A4%A");
   });
 
+  it.each(["floating", "planar"])("keeps %s joints out of scalar pose updates", (jointType) => {
+    const joint = Object.assign(createJoint([0.3, 0.1, 0.5], 0.3), { jointType });
+    expect(resolveJointScalarValue(joint)).toBeUndefined();
+  });
+
   it("resolves scalar joint values from angle or jointValue", () => {
     expect(resolveJointScalarValue(createJoint([1.5], 2.25))).toBe(2.25);
     expect(resolveJointScalarValue(createJoint([1.5]))).toBe(1.5);

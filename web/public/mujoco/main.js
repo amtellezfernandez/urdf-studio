@@ -290,6 +290,7 @@ export class Mujoco {
 
 let viewer = new Mujoco();
 window.getCompiledMJCFModel = () => viewer.structure ? viewer.model : null;
+window.getLiveQposSnapshot = () => viewer.structure && viewer.state?.qpos ? viewer.state.qpos.slice() : null;
 // MJCF has no joint speed attribute. Keep the speed in a named custom numeric,
 // separate from actuator control ranges and user-owned joint data.
 function velocityKey(id) {
@@ -344,16 +345,23 @@ function describeModel(model) {
     parentPath: id ? `body/${model.body_parentid[id]}` : null, group: "Bodies", typeName: "Body",
   }));
   const joints = [];
+  const freeJointNames = {};
   // The WASM boolean array is unbound. The writer exposes the compiled flags.
   const effortFlags = model.jnt_actfrcrange.some(value => value !== 0)
     ? serializedModel(model).querySelectorAll("worldbody joint, worldbody freejoint")
     : null;
   for (let id = 0; id < model.njnt; id++) {
     const type = model.jnt_type[id];
+    const path = `joint/${id}`;
+    const name = !model.names[model.name_jntadr[id]] ? `joint_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT.value, id);
+    if (type === 0) {
+      freeJointNames[path] = name;
+      continue;
+    }
     if (type !== 2 && type !== 3) continue;
     const body = links[model.jnt_bodyid[id]];
     const joint = {
-      path: `joint/${id}`, name: !model.names[model.name_jntadr[id]] ? `joint_${id}` : mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT.value, id),
+      path, name,
       parentPath: body.parentPath, body1Path: body.path, group: "Joints", typeName: "Joint",
       jointType: type === 3 ? "revolute" : "prismatic",
       initialValue: model.qpos0[model.jnt_qposadr[id]],
@@ -378,7 +386,7 @@ function describeModel(model) {
     }
     joints.push(joint);
   }
-  return { joints, links, hierarchy: links };
+  return { joints, links, hierarchy: links, freeJointNames };
 }
 // Signal readiness to the parent so it can send initial scene messages safely
 window.parent.postMessage({ type: "IFRAME_READY" }, "*");

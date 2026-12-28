@@ -45,7 +45,7 @@ export const setEmissiveColor = (material: THREE.Material, color: number) => {
 };
 
 export const resolveJointScalarValue = (joint?: URDFJoint | null) => {
-  if (!joint) return undefined;
+  if (!joint || joint.jointType === "floating" || joint.jointType === "planar") return undefined;
   if (typeof joint.angle === "number") {
     return joint.angle;
   }

@@ -11,6 +11,7 @@ import type { MjModel } from "@mujoco/mujoco";
 
 type MujocoFrameWindow = Window & {
   getCompiledMJCFModel?: () => MjModel | null;
+  getLiveQposSnapshot?: () => Float64Array | null;
 };
 
 export type NativeRobotFormat = "MJCF" | "USD";
@@ -120,7 +121,10 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
         const structure = event.data.structure as NativeRobotStructure;
         setStructure(structure);
         const frame = frameRef.current?.contentWindow as MujocoFrameWindow | null;
-        setCompiledMJCFModel(source.format === "MJCF" ? frame?.getCompiledMJCFModel?.() ?? null : null);
+        setCompiledMJCFModel(
+          source.format === "MJCF" ? frame?.getCompiledMJCFModel?.() ?? null : null,
+          source.format === "MJCF" && frame?.getLiveQposSnapshot ? () => frame.getLiveQposSnapshot?.() ?? null : null,
+        );
         for (const [path, edit] of Object.entries(source.jointEdits ?? {})) {
           useNativeRobotStructureStore.getState().editJoint(path, edit);
         }

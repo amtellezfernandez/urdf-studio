@@ -24,6 +24,8 @@ export type NativeRobotStructureItem = {
 };
 
 export type NativeRobotStructure = {
+  /** Free-joint names are retained for conversion and never exposed as scalar controls. */
+  freeJointNames?: Record<string, string>;
   joints: NativeRobotStructureItem[];
   links: NativeRobotStructureItem[];
   hierarchy: NativeRobotStructureItem[];
@@ -51,7 +53,8 @@ const poseJoints = (structure: NativeRobotStructure | null): JointPoseDefinition
 type NativeRobotStructureState = {
   structure: NativeRobotStructure | null;
   compiledMJCFModel: MjModel | null;
-  setCompiledMJCFModel: (model: MjModel | null) => void;
+  liveQposGetter: (() => Float64Array | null) | null;
+  setCompiledMJCFModel: (model: MjModel | null, getter?: (() => Float64Array | null) | null) => void;
   selectedPath: string | null;
   hiddenPaths: Set<string>;
   jointValues: Record<string, number>;
@@ -96,10 +99,11 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
     };
   }),
   setDragHistory: (dragHistory) => set({ dragHistory }),
-  setCompiledMJCFModel: (model) => set({ compiledMJCFModel: model }),
+  liveQposGetter: null,
+  setCompiledMJCFModel: (model, liveQposGetter = null) => set({ compiledMJCFModel: model, liveQposGetter }),
   setStructure: (structure) => {
     const initialJointValues = resolveJointPose(poseJoints(structure), {}, {});
-    set({ structure, compiledMJCFModel: null, dragHistory: undefined, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
+    set({ structure, compiledMJCFModel: null, liveQposGetter: null, dragHistory: undefined, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
   },
   selectPath: (path) => set({ selectedPath: path }),
   togglePathVisibility: (path) =>
