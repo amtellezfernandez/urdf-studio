@@ -5,7 +5,7 @@ import { useLocalUrdfDraft, type UrdfCheckpoint } from "@/app/pages/index/useLoc
 import { useNativeRobotStructureStore } from "@/features/layout/page/nativeRobotStructure";
 import { base64ToBlob } from "@/shared/lib/blobEncoding";
 import { useJointStore } from "@/shared/store/useJointStore";
-import { remapJointPose } from "@/shared/lib/urdfBrowser";
+import { convertCompiledMJCFToURDF, remapJointPose } from "@/shared/lib/urdfBrowser";
 import { resolveDraftId } from "@/app/pages/index/draftIdentity";
 import { useState, useCallback, useMemo, startTransition, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
@@ -808,27 +808,45 @@ const Index = () => {
     setHasWorldOnlyContent(true);
     toast.success("OpenUSD preview opened. Source revision and provenance are preserved.");
   }, [handleImportWorldLayoutFromEntry]);
-  const handleConvertNativeUsdToUrdf = useCallback(async () => {
-    if (nativeRobotSource?.format !== "USD" || converting.current) return;
+  const handleConvertNativeToUrdf = useCallback(async () => {
+    if (!nativeRobotSource || converting.current) return;
     converting.current = true;
     try {
-      const form = new FormData();
-      form.append("primary_path", nativeRobotSource.primaryPath);
-      for (const file of nativeRobotSource.files) form.append("files", file, file.webkitRelativePath || file.name);
-      const imported = nativeRobotSource.url?.match(/\/usd\/imports\/([a-zA-Z0-9-]+)\/source\//);
-      const endpoint = imported ? `/usd/imports/${imported[1]}/convert-urdf` : "/usd/convert-urdf";
-      const response = await fetch(API_BASE_URL + endpoint, { method: "POST", body: imported ? undefined : form });
-      const result = await response.json();
-      if (!response.ok || !result.urdf) throw new Error(result.detail || "USD conversion failed.");
+      let result: {
+        urdf: string;
+        jointNames: Record<string, string>;
+        jointScales?: Record<string, number>;
+        meshAssets: Record<string, string | Uint8Array>;
+        report: { warnings: string[] };
+      };
+      if (nativeRobotSource.format === "USD") {
+        const form = new FormData();
+        form.append("primary_path", nativeRobotSource.primaryPath);
+        for (const file of nativeRobotSource.files) form.append("files", file, file.webkitRelativePath || file.name);
+        const imported = nativeRobotSource.url?.match(/\/usd\/imports\/([a-zA-Z0-9-]+)\/source\//);
+        const endpoint = imported ? `/usd/imports/${imported[1]}/convert-urdf` : "/usd/convert-urdf";
+        const response = await fetch(API_BASE_URL + endpoint, { method: "POST", body: imported ? undefined : form });
+        const converted = await response.json();
+        if (!response.ok || !converted.urdf) throw new Error(converted.detail || "USD conversion failed.");
+        result = converted;
+      } else {
+        const { compiledMJCFModel, structure } = useNativeRobotStructureStore.getState();
+        if (!compiledMJCFModel || !structure) throw new Error("Wait for the MJCF model to finish loading.");
+        result = { ...convertCompiledMJCFToURDF(compiledMJCFModel, structure), jointScales: {} };
+      }
       if (currentSource.current !== nativeRobotSource) return;
-      const meshFiles = Object.fromEntries(Object.entries<string>(result.meshAssets).map(([path, base64Content]) =>
-        [path, base64ToBlob({ base64Content, mimeType: path.endsWith(".glb") ? "model/gltf-binary" : "model/stl" })]
-      ));
+      const meshFiles = Object.fromEntries(Object.entries(result.meshAssets).map(([path, asset]) => {
+        if (typeof asset === "string") {
+          return [path, base64ToBlob({ base64Content: asset, mimeType: path.endsWith(".glb") ? "model/gltf-binary" : "model/stl" })];
+        }
+        const bytes = new Uint8Array(asset);
+        return [path, new Blob([bytes.buffer as ArrayBuffer], { type: "model/stl" })];
+      }));
       const nativePose = useNativeRobotStructureStore.getState();
       const { jointValues, dragHistory } = remapJointPose(
         nativePose.jointValues,
         result.jointNames,
-        result.jointScales,
+        result.jointScales ?? {},
         nativePose.dragHistory,
       );
       const source = {
@@ -844,9 +862,9 @@ const Index = () => {
       if (currentSource.current !== nativeRobotSource) return;
       openConvertedUrdf(source);
       if (result.report.warnings.length) toast.info(result.report.warnings[0]);
-      else toast.success("Converted USD to editable URDF.");
+      else toast.success(`Converted ${nativeRobotSource.format} to editable URDF.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "USD conversion failed.");
+      toast.error(error instanceof Error ? error.message : `${nativeRobotSource.format} conversion failed.`);
     }
     finally {
       converting.current = false;
@@ -1949,7 +1967,7 @@ const Index = () => {
     onInertiaReliabilityChange: setInertiaReliability,
     thumbnailMode,
     nativeRobotSource,
-    onConvertNativeUsdToUrdf: handleConvertNativeUsdToUrdf,
+    onConvertNativeToUrdf: handleConvertNativeToUrdf,
     onDuplicateAssemblyRobot: handleDuplicateAssemblyRobot,
     rightSidebarCollapsed: isRightSidebarCollapsed,
     onJointLimitsChange: handleJointLimitsChange,

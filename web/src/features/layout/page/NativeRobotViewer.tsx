@@ -7,6 +7,11 @@ import {
   type NativeRobotStructure,
   type JointEdit,
 } from "@/features/layout/page/nativeRobotStructure";
+import type { MjModel } from "@mujoco/mujoco";
+
+type MujocoFrameWindow = Window & {
+  getCompiledMJCFModel?: () => MjModel | null;
+};
 
 export type NativeRobotFormat = "MJCF" | "USD";
 
@@ -39,6 +44,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   const [error, setError] = useState<string | null>(null);
   const [axisNotice, setAxisNotice] = useState<string | null>(null);
   const setStructure = useNativeRobotStructureStore((state) => state.setStructure);
+  const setCompiledMJCFModel = useNativeRobotStructureStore((state) => state.setCompiledMJCFModel);
   const setJointValues = useNativeRobotStructureStore((state) => state.setJointValues);
   const selectedPath = useNativeRobotStructureStore((state) => state.selectedPath);
   const hiddenPaths = useNativeRobotStructureStore((state) => state.hiddenPaths);
@@ -60,6 +66,11 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
   useEffect(() => {
     setStructure(null);
   }, [setStructure, source]);
+
+  useEffect(() => {
+    setCompiledMJCFModel(null);
+    return () => setCompiledMJCFModel(null);
+  }, [setCompiledMJCFModel, source]);
 
   useEffect(() => {
     setLoaded(false);
@@ -108,6 +119,8 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
       if (event.data?.type === "USD_STRUCTURE" || event.data?.type === "MJCF_STRUCTURE") {
         const structure = event.data.structure as NativeRobotStructure;
         setStructure(structure);
+        const frame = frameRef.current?.contentWindow as MujocoFrameWindow | null;
+        setCompiledMJCFModel(source.format === "MJCF" ? frame?.getCompiledMJCFModel?.() ?? null : null);
         for (const [path, edit] of Object.entries(source.jointEdits ?? {})) {
           useNativeRobotStructureStore.getState().editJoint(path, edit);
         }
@@ -126,7 +139,7 @@ export const NativeRobotViewer = ({ source, onLoaded }: NativeRobotViewerProps) 
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onLoaded, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, restoreSavedHistory, record, apply]);
+  }, [onLoaded, setCompiledMJCFModel, setJointValues, setStructure, source.format, source.jointValues, source.selectedPath, source.jointEdits, restoreSavedHistory, record, apply]);
 
   useEffect(() => {
     if (!ready || !frameRef.current?.contentWindow) return;

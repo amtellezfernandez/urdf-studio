@@ -116,7 +116,7 @@ type ViewerPaneParams = {
 };
 
 type RightSidebarParams = {
-  onConvertNativeUsdToUrdf?: () => void;
+  onConvertNativeToUrdf?: () => void;
   onDuplicateAssemblyRobot: RightSidebarProps["onDuplicateAssemblyRobot"];
   substitutionSession: RightSidebarProps["substitutionSession"];
   onApplySubstitution: RightSidebarProps["onApplySubstitution"];
@@ -314,7 +314,7 @@ export const useIndexPageLayoutProps = (params: UseIndexPageLayoutPropsParams) =
 
   const pageLayoutProps: PageLayoutProps = {
     isLoading: params.isLoading,
-    topNavBarProps: { ...params.topNavBarProps, onConvertNativeUsdToUrdf: params.nativeRobotSource?.format === "USD" ? params.onConvertNativeUsdToUrdf : undefined },
+    topNavBarProps: { ...params.topNavBarProps, onConvertNativeToUrdf: params.nativeRobotSource ? params.onConvertNativeToUrdf : undefined },
     leftSidebarProps,
     viewerLayoutProps,
     rightSidebarProps,

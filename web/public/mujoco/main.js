@@ -289,6 +289,7 @@ export class Mujoco {
 }
 
 let viewer = new Mujoco();
+window.getCompiledMJCFModel = () => viewer.structure ? viewer.model : null;
 // MJCF has no joint speed attribute. Keep the speed in a named custom numeric,
 // separate from actuator control ranges and user-owned joint data.
 function velocityKey(id) {

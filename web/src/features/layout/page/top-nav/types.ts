@@ -21,7 +21,7 @@ export type TopNavBarProps = {
   nativeRobotSource?: import("../NativeRobotViewer").NativeRobotSource | null;
   workspaceMode: WorkspaceMode;
   onWorkspaceModeChange: (mode: WorkspaceMode) => void;
-  onConvertNativeUsdToUrdf?: () => void;
+  onConvertNativeToUrdf?: () => void;
   onGoHome?: () => void;
   onExportAssemblyUrdf?: () => void;
   onExportGlb?: () => void;

@@ -2,6 +2,7 @@ import type { JointDragHistory } from "@/features/viewer/useJointDragUndo";
 import { clampJointValue, resolveJointPose, type JointPoseDefinition } from "@/shared/lib/urdfBrowser";
 import { resolveJointPoseUpdate } from "@/shared/lib/resolveJointPoseUpdate";
 import { create } from "zustand";
+import type { MjModel } from "@mujoco/mujoco";
 
 export type NativeRobotStructureItem = {
   path: string;
@@ -49,6 +50,8 @@ const poseJoints = (structure: NativeRobotStructure | null): JointPoseDefinition
 
 type NativeRobotStructureState = {
   structure: NativeRobotStructure | null;
+  compiledMJCFModel: MjModel | null;
+  setCompiledMJCFModel: (model: MjModel | null) => void;
   selectedPath: string | null;
   hiddenPaths: Set<string>;
   jointValues: Record<string, number>;
@@ -67,6 +70,7 @@ type NativeRobotStructureState = {
 
 export const useNativeRobotStructureStore = create<NativeRobotStructureState>((set) => ({
   structure: null,
+  compiledMJCFModel: null,
   selectedPath: null,
   hiddenPaths: new Set<string>(),
   jointValues: {},
@@ -92,9 +96,10 @@ export const useNativeRobotStructureStore = create<NativeRobotStructureState>((s
     };
   }),
   setDragHistory: (dragHistory) => set({ dragHistory }),
+  setCompiledMJCFModel: (model) => set({ compiledMJCFModel: model }),
   setStructure: (structure) => {
     const initialJointValues = resolveJointPose(poseJoints(structure), {}, {});
-    set({ structure, dragHistory: undefined, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
+    set({ structure, compiledMJCFModel: null, dragHistory: undefined, selectedPath: null, hiddenPaths: new Set<string>(), jointValues: initialJointValues, initialJointValues, jointEdits: {} });
   },
   selectPath: (path) => set({ selectedPath: path }),
   togglePathVisibility: (path) =>

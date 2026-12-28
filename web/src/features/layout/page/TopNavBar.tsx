@@ -281,8 +281,8 @@ export const TopNavBar = (props: TopNavBarProps) => {
           <NativeFileMenu source={props.nativeRobotSource} onSave={props.onSave}
             onRevert={props.onRevert} canRevert={props.canRevert} />
         )}
-        {props.onConvertNativeUsdToUrdf && (
-          <button type="button" className="shrink-0 px-2 text-xs" title="Open source kinematics in the URDF editor" onClick={props.onConvertNativeUsdToUrdf}>Convert to URDF</button>
+        {props.onConvertNativeToUrdf && (
+          <button type="button" className="shrink-0 px-2 text-xs" title="Open source kinematics in the URDF editor" onClick={props.onConvertNativeToUrdf}>Convert to URDF</button>
         )}
         <TopNavMenus
           {...props}
