@@ -57,6 +57,23 @@ export async function checkViewportDrag(page, slider, box, point, direction, lim
     limit, velocity, direction === -1);
 }
 
+export async function dragJointSlider(page, slider, fraction) {
+  const angle = async () => Number(await slider.getAttribute("aria-valuenow"));
+  const start = await angle();
+  const box = await slider.boundingBox();
+  const lower = Number(await slider.getAttribute("aria-valuemin"));
+  const upper = Number(await slider.getAttribute("aria-valuemax"));
+  const x = box.x + box.width * (start - lower) / (upper - lower);
+  const y = box.y + box.height / 2;
+  const direction = start > (lower + upper) / 2 ? -1 : 1;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + direction * box.width * fraction, y, { steps: 5 });
+  await expect.poll(async () => Math.abs(await angle() - start)).toBeGreaterThan(0.05);
+  await page.mouse.up();
+  return angle();
+}
+
 export async function checkDragHistory(page, slider, readPose, dragViewport) {
   const angle = async () => Number(await slider.getAttribute("aria-valuenow"));
   const original = { value: await angle(), pose: await readPose() };
@@ -68,18 +85,7 @@ export async function checkDragHistory(page, slider, readPose, dragViewport) {
   const viewport = { value: before, pose: await readPose() };
   if (dragViewport) expect(before).not.toBe(original.value);
   const dragSlider = async (start, fraction) => {
-    const box = await slider.boundingBox();
-    const lower = Number(await slider.getAttribute("aria-valuemin"));
-    const upper = Number(await slider.getAttribute("aria-valuemax"));
-    const x = box.x + box.width * (start.value - lower) / (upper - lower);
-    const y = box.y + box.height / 2;
-    const direction = start.value > (lower + upper) / 2 ? -1 : 1;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x + direction * box.width * fraction, y, { steps: 5 });
-    await expect.poll(async () => Math.abs(await angle() - start.value)).toBeGreaterThan(0.05);
-    await page.mouse.up();
-    const after = await angle();
+    const after = await dragJointSlider(page, slider, fraction);
     await expect.poll(readPose).not.toEqual(start.pose);
     return { value: after, pose: await readPose() };
   };

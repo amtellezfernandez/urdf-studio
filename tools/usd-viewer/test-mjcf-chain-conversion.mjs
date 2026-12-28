@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
-import { activeJointStoreModuleUrl, checkDragHistory } from "./workspace-actions.mjs";
+import { activeJointStoreModuleUrl, checkDragHistory, dragJointSlider } from "./workspace-actions.mjs";
 
 const origin = process.env.STUDIO_URL ?? "http://127.0.0.1:5173";
 const scalarNames = ["shoulder_hinge", "shoulder_slide", "wrist_hinge"];
@@ -181,23 +181,37 @@ f 2 4 3
   await page.keyboard.press("Control+z");
   await expectMeshMatchesNative(page, initial, "Reloaded Undo must restore the converted mesh world pose");
 
-  const readPose = async () => {
-    const snapshot = await urdfSnapshot(page);
-    return snapshot && { joints: snapshot.joints, meshMatrix: snapshot.meshMatrix };
-  };
+  const readPose = () => urdfSnapshot(page);
   const shoulder = page.getByRole("slider", { name: "Move shoulder_hinge", exact: true });
   await expect(shoulder).toBeVisible();
   await checkDragHistory(page, shoulder, readPose);
 
-  await page.getByText("socket_pitch", { exact: true }).first().click();
-  const pitch = page.getByRole("slider", { name: "Move socket_pitch", exact: true });
-  await expect(pitch).toBeVisible();
-  const before = await readPose();
-  await checkDragHistory(page, pitch, readPose);
-  const after = await readPose();
-  assert.notDeepEqual(after.meshMatrix, before.meshMatrix);
-  assert.notEqual(after.joints.socket_pitch, before.joints.socket_pitch);
-  for (const name of jointNames.filter(name => name !== "socket_pitch")) {
-    assert.equal(after.joints[name], before.joints[name]);
+  const poses = [await readPose()];
+  for (const [index, axis] of ballAxes.entries()) {
+    await page.getByText(axis, { exact: true }).first().click();
+    const slider = page.getByRole("slider", { name: `Move ${axis}`, exact: true });
+    await expect(slider).toBeVisible();
+    const before = poses[index];
+    const value = await dragJointSlider(page, slider, 0.06 + index * 0.025);
+    const joints = { ...before.joints, [axis]: value };
+    await expect.poll(async () => (await readPose())?.joints).toEqual(joints);
+    await expect.poll(async () => (await readPose())?.meshMatrix).not.toEqual(before.meshMatrix);
+    poses.push(await readPose());
   }
+
+  const recover = async expected => {
+    await page.reload();
+    await expect.poll(readPose, { timeout: 45000 }).toEqual(expected);
+  };
+  const replay = async (shortcut, indices) => {
+    for (const index of indices) {
+      await page.keyboard.press(shortcut);
+      await expect.poll(readPose, { timeout: 15000, message: `${shortcut} to pose ${index}` }).toEqual(poses[index]);
+    }
+  };
+  await recover(poses[3]);
+  await replay("Control+z", [2, 1, 0]);
+  await recover(poses[0]);
+  await replay("Control+y", [1, 2, 3]);
+  await recover(poses[3]);
 });
